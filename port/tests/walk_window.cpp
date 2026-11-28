@@ -761,6 +761,7 @@ int _ZN7daPly_c19func_ov002_020c031cEv(void *c);
    back after the sinit run below. */
 extern unsigned char data_ov002_021103dc[];  /* _ZN6Player12ST_WALL_JUMPE */
 extern unsigned char data_ov002_021106dc[];  /* _ZN6Player8ST_CLIMBE */
+extern unsigned char data_ov002_021106f4[];  /* ST_HEADSTAND: St_Headstand_Init / _Main, St_Climb_Cleanup */
 /* ST_LEDGE_HANG. Named off the sinit rather than a symbol map:
    __sinit_ov002_021019d0 fills 0210ffec's lo/hi/tail from 0x0210a41c,
    0x0210a06c and 0x02109eec, and ov002's reloc table takes those three to
@@ -12847,7 +12848,14 @@ static int scene_window_run(void)
                         the direction snaps exactly onto that axis (the minor
                         component becomes 0, the major takes the whole length,
                         so the deflection is unchanged). Everywhere else the
-                        stick stays fully analog and is not touched.
+                        stick stays fully analog and is not touched. ONLY ON A
+                        POLE (stick_notch_wanted): ST_CLIMB and ST_HEADSTAND,
+                        the two states the notch exists for. Everywhere else
+                        the stick is fully analog all the way round, like the
+                        N64: with the notch on all the time, a stick held 5 or
+                        10 degrees off straight ran dead straight, then jumped
+                        to 15 degrees as it left the notch (player report,
+                        2026-11-28).
      stick_dpad_bits    the BUTTON path (RunMode buttons, and the D-pad bits
                         the stick feeds when analog is off): a radial dead zone,
                         then eight sectors of 45 degrees centred on the eight
@@ -12867,6 +12875,19 @@ static int stick_notch_on(void)
         on = (e && atoi(e) == 0) ? 0 : 1;
     }
     return on;
+}
+
+/* The local player is on a pole: climbing it (ST_CLIMB) or standing on top
+   (ST_HEADSTAND). Player::mState (+0x370) holds the State the player is in,
+   and IsState compares that pointer for identity, so this does the same. It
+   reads last frame's state, which is the one the walk code will run with. */
+static int stick_notch_wanted(void)
+{
+    const unsigned char *pl = (const unsigned char *)gPlayers[gLocalPlayerId];
+    if (!pl) return 0;
+    const void *st = *(const void *const *)(pl + 0x370);
+    return st == (const void *)data_ov002_021106dc ||
+           st == (const void *)data_ov002_021106f4;
 }
 
 static void stick_notch_snap(int *x, int *y)
@@ -13233,7 +13254,8 @@ extern "C" void port_frame_ctrl_publish(void)
                 const int DEAD = host_setting_stick_deadzone_raw();   /* 7849 by default: XInput's left-stick floor */
                 const int FULL = 32767;
                 int snx = pad.lx, sny = pad.ly;
-                stick_notch_snap(&snx, &sny);   /* notches near the four axes */
+                if (stick_notch_wanted())
+                    stick_notch_snap(&snx, &sny);   /* notches near the four axes, on a pole only */
                 const int dxs = snx;
                 const int dys = -sny;       /* stick up is touch-screen up */
                 double len = sqrt((double)dxs * dxs + (double)dys * dys);
