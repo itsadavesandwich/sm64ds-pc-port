@@ -30,6 +30,8 @@
 
 #if defined(_WIN32)
 #include <windows.h>
+#elif defined(SM64DS_PLATFORM_ANDROID)
+#include "android/host_compat.h"
 #endif
 
 extern "C" int (*port_fog_probe_hook)(unsigned char *o8) = 0;
@@ -4478,10 +4480,14 @@ unsigned usable_threads() {
     static unsigned n = 0;
     if (!n) {
         const unsigned hc = std::thread::hardware_concurrency();
+#if defined(SM64DS_PLATFORM_ANDROID)
+        unsigned pc = sm64ds_affinity_cpus();
+#else
         DWORD_PTR pm = 0, sm = 0;
         unsigned pc = 0;
         if (GetProcessAffinityMask(GetCurrentProcess(), &pm, &sm))
             for (; pm; pm &= pm - 1) ++pc;
+#endif
         n = pc ? pc : hc;
         if (hc && n > hc) n = hc;
         if (!n) n = 1;
@@ -4655,8 +4661,13 @@ void gx_parallel_rows(int rows, int min_rows, void (*fn)(void *, int, int), void
 {
     /* the pool belongs to the thread that first asked (the main thread: the scene tick and the pacer); any other thread's rows run on
        that thread itself, never through the pool */
+#if defined(SM64DS_PLATFORM_ANDROID)
+    static unsigned long owner;
+    const unsigned long me = sm64ds_thread_id();
+#else
     static DWORD owner;
     const DWORD me = GetCurrentThreadId();
+#endif
     if (!owner) owner = me;
     if (me != owner) { fn(ctx, 0, rows); return; }
     const int threads = raster_threads();

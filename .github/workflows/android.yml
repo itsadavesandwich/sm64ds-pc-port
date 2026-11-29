@@ -1,0 +1,206 @@
+# The Android (AYN Thor, armeabi-v7a) port, built on a runner with no cartridge.
+#
+# docs/ANDROID_PLAN.md is the plan this serves. Two jobs:
+#
+# smokes   builds the ROM-free gate binaries with the NDK for 32-bit ARM, twice:
+#            dynamic (bionic, /system/bin/linker) -- what runs on the Thor over adb
+#            static  -- the same code, run here under qemu-arm so a regression is
+#                       caught in CI before anyone sideloads it
+#          and uploads both sets plus a README with the adb commands.
+# survey   (informational, never fails the run) compiles walk_window's objects in
+#          PORT_LINK_ONLY mode and reports how many build, so the P2 burn-down is a
+#          number on every push.
+#
+# No Nintendo bytes reach GitHub: nothing here fetches, makes or uploads ROM data,
+# the guard below refuses to run next to any, and PORT_LINK_ONLY binaries (dead by
+# design) are never uploaded.
+
+name: android
+
+on:
+  push:
+    branches: [main, android-port]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.event.pull_request.head.sha || github.ref }}
+  cancel-in-progress: true
+
+env:
+  NDK_VERSION: "27.2.12479018"
+  ANDROID_PLATFORM: "android-29"
+
+jobs:
+  smokes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      # Upstream's guard, plus the cartridge itself: this job must never run
+      # against ROM data or anything extracted from it.
+      - name: There is no cartridge here
+        shell: bash
+        run: |
+          for d in extracted decomp/extracted build/assets; do
+            if [ -e "$d" ]; then
+              echo "$d exists on the runner: this workflow must not run against ROM data." >&2
+              exit 1
+            fi
+          done
+          if git ls-files | grep -qiE '\.(nds|sav)$|(^|/)romdata\.bin$'; then
+            echo "a cartridge or save file is tracked in the repo" >&2; exit 1
+          fi
+          if find . -path ./decomp/.git -prune -o \( -iname '*.nds' -o -iname '*.sav' -o -name 'romdata.bin' \) -print | grep -q .; then
+            echo "ROM-derived file present on the runner" >&2; exit 1
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Python tools, ninja, qemu
+        run: |
+          python -m pip install --disable-pip-version-check ndspy pefile==2024.8.26 capstone==5.0.9
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build qemu-user-static
+
+      - name: NDK ${{ env.NDK_VERSION }}
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;${NDK_VERSION}" > /dev/null
+          echo "ANDROID_NDK=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Configure (dynamic, for the Thor)
+        run: |
+          cmake -S port -B build/android -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=armeabi-v7a -DANDROID_PLATFORM=${ANDROID_PLATFORM}
+
+      - name: Configure (static, for qemu)
+        run: |
+          cmake -S port -B build/android-static -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=armeabi-v7a -DANDROID_PLATFORM=${ANDROID_PLATFORM} \
+            -DCMAKE_EXE_LINKER_FLAGS=-static
+
+      - name: Build the gate smokes
+        run: |
+          cmake --build build/android        --target smoke smoke_heap smoke_fiber
+          cmake --build build/android-static --target smoke smoke_heap smoke_fiber
+
+      - name: They are 32-bit ARM
+        run: |
+          for t in smoke smoke_heap smoke_fiber; do
+            file build/android/$t        | tee /dev/stderr | grep -q "ELF 32-bit LSB pie executable, ARM"
+            file build/android-static/$t | tee /dev/stderr | grep -q "ELF 32-bit LSB executable, ARM.*statically linked"
+          done
+
+      - name: Run them (qemu-arm)
+        run: |
+          set -o pipefail
+          {
+            echo '## Android gate smokes (armeabi-v7a under qemu-arm)'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          for t in smoke smoke_heap smoke_fiber; do
+            timeout 300 qemu-arm-static build/android-static/$t 2>&1 | grep -v '^\[det4\]' | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: No target here reads the cartridge
+        run: |
+          python - <<'PY'
+          import re, sys
+          text = open("port/CMakeLists.txt", encoding="utf-8-sig", errors="replace").read()
+          bad = []
+          for target in ("smoke", "smoke_heap", "smoke_fiber"):
+              m = re.search(r"add_executable\(" + target + r"\b(.*?)\)", text, re.S)
+              if not m:
+                  bad.append(target + ": no add_executable found")
+              elif "ROMDATA_C" in m.group(1):
+                  bad.append(target + ": source list carries ROMDATA_C")
+          if bad:
+              print("\n".join(bad)); sys.exit(1)
+          print("three targets, none of them reads the cartridge")
+          PY
+
+      - name: Stage the artifact
+        run: |
+          mkdir -p out/dynamic out/static
+          for t in smoke smoke_heap smoke_fiber; do
+            cp build/android/$t out/dynamic/
+            cp build/android-static/$t out/static/
+          done
+          cp port/android/README-smokes.md out/README.md
+          (cd out && sha256sum dynamic/* static/* > SHA256SUMS)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-armv7-smokes
+          path: out/
+          if-no-files-found: error
+
+  survey:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: There is no cartridge here
+        shell: bash
+        run: |
+          for d in extracted decomp/extracted; do
+            if [ -e "$d" ]; then echo "$d exists on the runner" >&2; exit 1; fi
+          done
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Tools and NDK
+        run: |
+          python -m pip install --disable-pip-version-check ndspy pefile==2024.8.26 capstone==5.0.9
+          sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;${NDK_VERSION}" > /dev/null
+          echo "ANDROID_NDK=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Configure (PORT_LINK_ONLY=ON)
+        env:
+          SM64DS_LINK_ONLY: "1"
+        run: |
+          cmake -S port -B build/android-ww -G Ninja -DCMAKE_BUILD_TYPE=Release -DPORT_LINK_ONLY=ON \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=armeabi-v7a -DANDROID_PLATFORM=${ANDROID_PLATFORM}
+
+      - name: Compile walk_window's objects (keep going)
+        env:
+          SM64DS_LINK_ONLY: "1"
+        run: |
+          # Run every generator that can run (facegen cannot yet: it needs MSVC's
+          # undname.exe), then compile each object directly; ww_survey.py says why.
+          ninja -C build/android-ww -k 0 walk_window > build/android-ww/generators.log 2>&1 || true
+          python port/android/tools/ww_survey.py build/android-ww --markdown | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Logs, never a binary: a LINK_ONLY image is dead by design.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: walk-window-survey-log
+          path: |
+            build/android-ww/generators.log
+            build/android-ww/ww_survey_failures.txt
+          if-no-files-found: warn

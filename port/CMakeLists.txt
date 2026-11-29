@@ -91,8 +91,15 @@ endif()
 # Debug builds, so heap and iterator assertions still fire while chasing
 # allocator bugs; plain "MultiThreaded" would silently link the release CRT there.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+# ANDROID PORT: the MSVC-only global switches stay MSVC-only; every other
+# toolchain (the NDK armeabi-v7a build) takes its equivalents from
+# port/android/android.cmake. docs/ANDROID_PLAN.md says why each one maps.
+if(MSVC)
 set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} /MAP")
 add_compile_options(/Oy-)
+else()
+include("${CMAKE_CURRENT_SOURCE_DIR}/android/android.cmake")
+endif()
 
 # THE mwcc POINTER-TO-MEMBER WIDTH, run link100 lane PMF.
 #
@@ -198,8 +205,10 @@ add_compile_options(/Oy-)
 # byte-identical. If one ever appears, the error names the class.
 #
 # CXX ONLY: /vm* is a C++ switch and cl warns on it once per .c file otherwise.
+if(MSVC)
 add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/vmg>
                     $<$<COMPILE_LANGUAGE:CXX>:/vmm>)
+endif()
 
 # Test-only fault injection: SM64DS_TEST_QUARANTINE, the hook in
 # port/unmatched/func_02043fdc_hostcopy.cpp that force-freezes an actor by
@@ -1695,6 +1704,11 @@ endif()
 # CP_SetDiv32_32 calls ntr_cp_reg_write. Those live in the ntr library every
 # other harness compiling cstd.cpp already links.
 target_link_libraries(smoke PRIVATE ntr)
+if(ANDROID)
+    # Itanium ABI: the ROM's AdvanceFade links for real; its 2D-engine calls are
+    # inert on gate 1 (port/android/smoke_gate1_hw.cpp says why).
+    target_sources(smoke PRIVATE android/smoke_gate1_hw.cpp)
+endif()
 
 # Gate 2: the allocator family + torture smoke, its own binary so gate 1
 # stays a stable baseline.
@@ -1852,6 +1866,17 @@ add_library(ntr STATIC
     ntr/rt.cpp ntr/runtime.cpp ntr/fs.cpp ntr/bmd.cpp ntr/ipc.cpp
     ntr/smooth.cpp)
 target_include_directories(ntr PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/ntr/include")
+if(ANDROID)
+    # The fiber seam ntr/rt.cpp runs on (no Win32 fibers, no swapcontext on
+    # bionic), and gate F, which proves it: port/android/tests/smoke_fiber.cpp.
+    target_sources(ntr PRIVATE android/fiber_posix.cpp)
+    find_package(Threads REQUIRED)
+    target_link_libraries(ntr PUBLIC Threads::Threads)
+    add_executable(smoke_fiber android/tests/smoke_fiber.cpp)
+    target_include_directories(smoke_fiber PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_definitions(smoke_fiber PRIVATE SM64DS_PLATFORM_PC)
+    target_link_libraries(smoke_fiber PRIVATE ntr)
+endif()
 # ntr/runtime.cpp hosts two DS DMA globals (OSi_IrqCallbackInfo/MIi_GXDmaParams) that
 # are real save state, so it needs hal/dsstate_seg.h. PRIVATE: only this
 # library reads it, consumers keep their own include set.

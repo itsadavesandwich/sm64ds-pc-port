@@ -62,6 +62,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <malloc.h>
+#if defined(SM64DS_PLATFORM_ANDROID)
+#include "android/host_compat.h"
+#define _aligned_malloc sm64ds_aligned_malloc
+#define _aligned_free sm64ds_aligned_free
+#endif
 
 #include <chrono>
 #include <map>
@@ -1626,9 +1631,16 @@ void smooth_crack_picture() { ++g_ck_pic; }
    walker (_ZN14Absorb02043fdc13func_02043fdcEPNS_21ProcessListDescriptorE) keeps the node it is running in data_020a4b68; the
    node's owner (+8) is the actor, its class id the u16 at +0x0c. A build that
    has no such global (a test exe without the game) reads a null instead. */
+#if defined(SM64DS_PLATFORM_ANDROID)
+/* ELF has no /alternatename; a weak alias is the same "use mine unless the
+   game links the real one" rule. */
+extern "C" void *g_smooth_ck_no_node = 0;
+extern "C" void *data_020a4b68 __attribute__((weak, alias("g_smooth_ck_no_node")));
+#else
 extern "C" void *data_020a4b68;
 extern "C" void *g_smooth_ck_no_node = 0;
 #pragma comment(linker, "/alternatename:_data_020a4b68=_g_smooth_ck_no_node")
+#endif
 namespace {
 uint32_t ck_actor_now() {
     const unsigned char *node = (const unsigned char *)data_020a4b68;

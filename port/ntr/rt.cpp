@@ -14,6 +14,22 @@ extern "C" void *OS_GetIrqFunction(unsigned mask);
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#elif defined(SM64DS_PLATFORM_ANDROID)
+// Bionic has no fibers and no swapcontext: the same host/game handoff runs on
+// two threads and a semaphore baton (port/android/fiber_posix.h). The names
+// below map the Win32 calls this file makes one for one, so the loop in rt_run
+// is the same code on both platforms.
+#include "android/fiber_posix.h"
+#define SM64DS_RT_FIBERS 1
+#define CALLBACK
+#define SwitchToFiber(f) sm64ds_fiber_switch(static_cast<sm64ds_fiber *>(f))
+#define ConvertThreadToFiber(p) (static_cast<void>(p), static_cast<void *>(sm64ds_fiber_convert_thread()))
+#define CreateFiber(stack, fn, arg) static_cast<void *>(sm64ds_fiber_create((stack), (fn), (arg)))
+#define DeleteFiber(f) sm64ds_fiber_delete(static_cast<sm64ds_fiber *>(f))
+#define ConvertFiberToThread() sm64ds_fiber_unconvert_thread()
+#endif
+#if defined(_WIN32)
+#define SM64DS_RT_FIBERS 1
 #endif
 
 namespace ntr {
@@ -49,7 +65,7 @@ struct Runtime {
 
 Runtime g;
 
-#if defined(_WIN32)
+#if defined(SM64DS_RT_FIBERS)
 void CALLBACK game_trampoline(void *) {
     g.entry();
     g.game_done = true;
@@ -213,7 +229,7 @@ void run_scanlines() {
 }  // namespace
 
 void rt_vblank_wait() {
-#if defined(_WIN32)
+#if defined(SM64DS_RT_FIBERS)
     if (!g.game_fiber) return;   // not running under rt_run; nothing to yield to
     reg32(REG_IF) |= IRQ_VBLANK;
     SwitchToFiber(g.host_fiber);
@@ -437,9 +453,9 @@ void rt_irq_boot_state() {
 }
 
 uint64_t rt_run(void (*game)(), FrameHook hook, uint64_t max_frames) {
-#if !defined(_WIN32)
+#if !defined(SM64DS_RT_FIBERS)
     (void)game; (void)hook; (void)max_frames;
-    std::fprintf(stderr, "rt_run: fiber backend is Windows-only so far\n");
+    std::fprintf(stderr, "rt_run: no fiber backend on this platform\n");
     return 0;
 #else
     if (!io_init()) {
