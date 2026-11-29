@@ -10,8 +10,16 @@
 // symbol, but MSVC mangles destructors its own way, so the host needs real
 // C++ definitions. The ROM dtors only reset vptrs on the way down; there is
 // nothing to release, so empty bodies are faithful.
+//
+// ITANIUM-ABI HOSTS (clang on the POSIX host): the decomp's own `#ifndef _MSC_VER` arm of
+// src/runtime/graphics/fader/d_fader.cpp already defines both destructors and
+// dFdBrightness_c::AdvanceFade under exactly these names, and the flat
+// _Z14ApproachLinearRiii below IS ApproachLinear(int &, int, int)'s ELF symbol.
+// Every one of these name hops would be a duplicate definition there.
+#if !defined(SM64DS_HOST_POSIX)
 dFader_c::~dFader_c() {}
 dFdBrightness_c::~dFdBrightness_c() {}
+#endif
 
 // Base-class virtual slots not yet in the slice. Fader.h declares them
 // non-pure because the ROM's Fader vtable carries real entries; their src/
@@ -29,7 +37,9 @@ int dFader_c::IsAtEnd() { return 0; }
 // video seam. The interpolation half is Fader::AdvanceInterp, which IS in
 // the slice, so the gate-1 stub advances the fade level and skips only the
 // hardware upload.
+#if !defined(SM64DS_HOST_POSIX)
 void dFdBrightness_c::AdvanceFade() { AdvanceInterp(); }
+#endif
 
 // Fader::AdvanceInterp calls the 20.12 approach helper by pointer, and the
 // name it calls it by has MOVED. It used to be the historical func_0203ae58;
@@ -54,11 +64,13 @@ void dFdBrightness_c::AdvanceFade() { AdvanceInterp(); }
 // cannot reach the two other definitions of func_0203ae58's shape:
 // hal/fader_wipes.cpp and hal/link21_rows.cpp are on the window targets and
 // carry their own rows.
+#if !defined(SM64DS_HOST_POSIX)
 int ApproachLinear(int &ref, int target, int step);
 extern "C" void _Z14ApproachLinearRiii(int *value, int target, int step)
 {
     ApproachLinear(*value, target, step);
 }
+#endif
 
 // AND THE DELETE SLOT THE HOST COMPILER INSISTS ON. include/Fader.h:85 gives
 // Fader a class operator delete that calls the flat extern "C" name

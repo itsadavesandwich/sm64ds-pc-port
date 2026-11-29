@@ -14,7 +14,7 @@ diff --git a/include/nitro/cp/divider.h b/include/nitro/cp/divider.h
 + * the host they make that same call themselves; the results stay plain reads
 + * of the latched result registers, as on hardware. io_write brings the window
 + * up itself, so a static initialiser that divides before main is covered. */
-+#ifdef _MSC_VER
++#if defined(_MSC_VER) || defined(SM64DS_HOST_POSIX)
 +#ifdef __cplusplus
 +extern "C" {
 +#endif

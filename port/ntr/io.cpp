@@ -19,6 +19,10 @@
 #else
 #include <sys/mman.h>
 #endif
+#if defined(SM64DS_HOST_POSIX)
+#include <cerrno>
+#include <unistd.h>
+#endif
 
 namespace ntr {
 namespace {
@@ -392,6 +396,14 @@ void *map_fixed(uintptr_t base, size_t size) {
     void *p = mmap(reinterpret_cast<void *>(base), size, PROT_READ | PROT_WRITE,
                    MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
     if (p == MAP_FAILED) p = nullptr;
+    // A kernel older than 4.17 does not know MAP_FIXED_NOREPLACE and silently
+    // treats the address as a HINT: the call succeeds somewhere else. A range
+    // that is not exactly at its DS address is worse than none (every literal
+    // DS pointer would miss it), so give it back and report the loss.
+    if (p && p != reinterpret_cast<void *>(base)) {
+        munmap(p, size);
+        p = nullptr;
+    }
 #endif
     if (p) std::memset(p, 0, size);
     return p;
@@ -474,6 +486,58 @@ size_t fill_holes(uintptr_t base, size_t size) {
 
 #endif  // _WIN32
 
+#if defined(SM64DS_HOST_POSIX)
+// THE SAME TWO TOOLS ON A POSIX HOST, through /proc/self/maps. Each line is
+// "lo-hi perms offset dev inode [path]"; a mapping that overlaps a lost range
+// is its occupant, and the path (a .so, "[anon:...]", "[stack]") is the name a
+// log can act on. Plain read(2) and sscanf: this runs from the early
+// constructor below, where nothing else in the process has been set up yet.
+// The name is kept in a small per-occupant buffer because there is no module
+// handle to resolve it from later.
+char g_occ_name[24][96];
+
+void note_occupants(uintptr_t base, size_t size) {
+    const uintptr_t end = base + size;
+    FILE *f = std::fopen("/proc/self/maps", "re");
+    if (!f) return;
+    char line[512];
+    while (g_occ_n < sizeof g_occ / sizeof g_occ[0] && std::fgets(line, sizeof line, f)) {
+        unsigned long lo = 0, hi = 0;
+        char perms[8] = {0};
+        int path_at = 0;
+        if (std::sscanf(line, "%lx-%lx %7s %*s %*s %*s %n", &lo, &hi, perms, &path_at) < 3)
+            continue;
+        if (hi <= base || lo >= end) continue;
+        Occupant &o = g_occ[g_occ_n];
+        o.region_base = base;
+        o.alloc_base = lo;
+        o.base = lo;
+        o.size = hi - lo;
+        o.state = 0;
+        o.type = 0;
+        o.protect = (perms[0] == 'r') | ((perms[1] == 'w') << 1) | ((perms[2] == 'x') << 2);
+        char *nm = line + path_at;
+        size_t n = std::strlen(nm);
+        while (n && (nm[n - 1] == '\n' || nm[n - 1] == ' ')) nm[--n] = 0;
+        std::snprintf(g_occ_name[g_occ_n], sizeof g_occ_name[0], "%s",
+                      n ? nm : "anonymous memory");
+        ++g_occ_n;
+    }
+    std::fclose(f);
+}
+
+// Main RAM in 64 KB pieces, for the same reason as the Windows version. Each
+// try is MAP_FIXED_NOREPLACE, so an occupied piece fails with EEXIST and costs
+// one syscall.
+size_t fill_holes(uintptr_t base, size_t size) {
+    const uintptr_t kGran = 0x10000;
+    size_t got = 0;
+    for (uintptr_t a = base; a + kGran <= base + size; a += kGran)
+        if (map_fixed(a, kGran)) got += kGran;
+    return got;
+}
+#endif  // SM64DS_HOST_POSIX
+
 // One reservation pass over whatever is still missing. True when all are held.
 bool reserve_pass() {
     bool all = true;
@@ -516,6 +580,16 @@ void io_reserve(int stage) {
         ++g_attempts;
         if (reserve_pass()) break;
     }
+#elif defined(SM64DS_HOST_POSIX)
+    // The Windows retry ladder: a transient occupant is just as possible when
+    // the port runs as a library inside a host process that mapped first.
+    static const unsigned kBackoffMs[] = {0, 10, 25, 60};
+    const unsigned kTries = sizeof kBackoffMs / sizeof kBackoffMs[0];
+    for (unsigned t = 0; t < kTries; ++t) {
+        if (kBackoffMs[t]) usleep(kBackoffMs[t] * 1000u);
+        ++g_attempts;
+        if (reserve_pass()) break;
+    }
 #else
     ++g_attempts;
     reserve_pass();
@@ -533,7 +607,7 @@ void io_reserve(int stage) {
     // survivable.
     if (fatal_all && !g_stage_won) g_stage_won = stage;
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(SM64DS_HOST_POSIX)
     if (g_lost_mask) {
         // Who has it? Capture before anything else moves.
         g_occ_n = 0;
@@ -935,6 +1009,10 @@ const char *occupant_name(const Occupant &o, char *buf, size_t cap) {
         case MEM_PRIVATE: return "private memory (a heap, a stack or a reservation)";
         default: break;
     }
+#elif defined(SM64DS_HOST_POSIX)
+    (void)buf; (void)cap;
+    const size_t k = static_cast<size_t>(&o - g_occ);
+    if (k < g_occ_n && g_occ_name[k][0]) return g_occ_name[k];
 #else
     (void)o; (void)buf; (void)cap;
 #endif
@@ -1006,7 +1084,7 @@ const char *io_reserve_player_text() {
     if (!lost_name) return "";
 
     // The clearest single fact we have: what was actually sitting there.
-    char namebuf[MAX_PATH];
+    char namebuf[kNameMax];
     const char *who = nullptr;
     for (unsigned k = 0; k < g_occ_n; ++k) {
         if (g_occ[k].region_base == lost_base) {
@@ -1097,6 +1175,19 @@ extern "C" __declspec(allocate(".CRT$XLC"))
 #pragma comment(linker, "/INCLUDE:_ntr_io_tls_entry")
 #endif
 #endif  // _WIN32
+
+#if defined(SM64DS_HOST_POSIX)
+// THE EARLY CLAIM ON A POSIX HOST. There is no TLS-callback stage; the
+// earliest code a module runs is its highest-priority ELF constructor. In a
+// standalone executable that is before any other static initialiser of the
+// program. Built as a shared library loaded into a process that is already
+// running, it runs at load time, after that process's own mappings exist,
+// which is why the retry and the occupant report above matter here too.
+// SM64DS_IO_LATE=1 keeps the same A/B meaning as on Windows.
+__attribute__((constructor(101))) static void ntr_io_early_claim() {
+    if (!std::getenv("SM64DS_IO_LATE")) ntr::io_reserve(1);
+}
+#endif
 
 // The divider and square-root operand stores of include/nitro/cp/divider.h and
 // sqrt.h (through their host patch). Those inline helpers are spelled in a
