@@ -33,6 +33,16 @@ add_compile_options(
     # __declspec / __pragma / #pragma section in port/hal; the ELF meaning of each
     # is settled per seam (see the doc). Kept so headers parse.
     -fms-extensions
+    # TAKE THE PORT'S HOST ARMS. In the decomp, its patch layer and port/,
+    # `_MSC_VER` almost always means "the PC port, not the DS" (about 600
+    # guards in what walk_window compiles, nearly all commented "host: ..."), so
+    # this host claims it and inherits every tested host arm. clang on an ARM
+    # Linux target never defines it itself, and the C++ ABI stays Itanium
+    # (mangling, tail padding, vtables): the guards that encode MSVC's OBJECT
+    # MODEL rather than "host" are split with `!defined(SM64DS_HOST_POSIX)` in
+    # the patch layer, and port/posix/tools/msvc_guard_audit.py fails CI on any
+    # new one. _M_IX86 / _WIN32 stay undefined, so x86-only code stays out.
+    -D_MSC_VER=1944
     # Quiet the guest idioms the MSVC build silences with /wd4311 /wd4312
     # /wd4068, so a NEW warning stays visible.
     -Wno-int-to-pointer-cast

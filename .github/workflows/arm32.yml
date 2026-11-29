@@ -69,6 +69,14 @@ jobs:
           cmake -S port -B build/arm32 -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_TOOLCHAIN_FILE="$PWD/port/posix/arm32-linux.toolchain.cmake"
 
+      # The POSIX host defines _MSC_VER to take the port's host arms. Any
+      # _MSC_VER block whose arms give a class a different vtable on this host's
+      # Itanium ABI must be ruled on first (port/posix/msvc_guard_allow.txt).
+      - name: No unruled vtable splits behind _MSC_VER
+        run: |
+          python port/posix/tools/msvc_guard_audit.py --allow port/posix/msvc_guard_allow.txt \
+            build/arm32/decomp-overlay decomp/include decomp/src port/hal port/ntr port/unmatched port/tests
+
       - name: Build the gate smokes
         run: cmake --build build/arm32 --target smoke smoke_heap smoke_fiber
 

@@ -80,6 +80,10 @@ static void test_timer(void)
     CHECK(t.GetTime() == 1000);               /* still frozen */
 }
 
+#ifdef SM64DS_HOST_POSIX
+extern "C" const void *sm64ds_gate1_fader_slot(int slot);
+#endif
+
 static void test_fader(void)
 {
     // Host-constructible subclass; the base has no ctor of its own in the
@@ -87,6 +91,15 @@ static void test_fader(void)
     // the port uses real C++ dispatch where the hybrid must trampoline.
     struct TestFader : dFdBrightness_c {} f;
 
+#ifdef SM64DS_HOST_POSIX
+    /* The ROM's slot numbers on this host's real vtable (Itanium ABI): see
+       port/posix/smoke_gate1_hw.cpp. */
+    {
+        void *const *vt = *reinterpret_cast<void *const *const *>(&f);
+        for (int slot = 2; slot <= 4; ++slot)
+            CHECK(vt[slot] == sm64ds_gate1_fader_slot(slot));
+    }
+#endif
     f.SetToStart();
     CHECK(f.IsAtStart() == 1 && f.IsAtEnd() == 0);
     CHECK(f.IsBetweenStartAndEnd() == 0);

@@ -1,0 +1,8 @@
+# _MSC_VER blocks whose arms give a class a different vtable on the POSIX host
+# (Itanium ABI), reviewed and ruled correct as they stand. Read by
+# port/posix/tools/msvc_guard_audit.py in CI. One "<file>: <guard>" per line.
+#
+# daObjYajirusi_c: the host arm is a flat struct with every exercised field
+# pinned to its ROM offset and a vtable the port supplies by hand, so it does not
+# depend on the compiler's C++ ABI at all.
+daObjYajirusi_c.h: #if defined(SM64DS_PLATFORM_PC) && defined(_MSC_VER)
