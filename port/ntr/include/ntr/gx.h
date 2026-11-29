@@ -18,6 +18,7 @@
 #ifndef NTR_GX_H
 #define NTR_GX_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "ntr/ppu.h"
