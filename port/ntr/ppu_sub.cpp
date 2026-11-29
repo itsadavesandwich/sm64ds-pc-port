@@ -95,7 +95,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <stddef.h>
 
 namespace ntr {
 namespace {

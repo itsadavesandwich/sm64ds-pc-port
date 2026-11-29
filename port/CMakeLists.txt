@@ -1868,10 +1868,19 @@ add_library(ntr STATIC
     ntr/smooth.cpp)
 target_include_directories(ntr PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/ntr/include")
 if(SM64DS_HOST_POSIX)
-    # The fiber seam ntr/rt.cpp runs on (no Win32 fibers off Windows), and gate F, which proves it: port/posix/tests/smoke_fiber.cpp.
-    target_sources(ntr PRIVATE posix/fiber_posix.cpp)
+    # The POSIX host's own runtime: the fiber seam ntr/rt.cpp runs on (no Win32
+    # fibers off Windows), the MSVC CRT names port/posix/msvc_crt.h promises,
+    # and SEH for __try/__except. Every ntr variant links it, so every target
+    # does. Gate F proves the fibers: port/posix/tests/smoke_fiber.cpp.
     find_package(Threads REQUIRED)
-    target_link_libraries(ntr PUBLIC Threads::Threads)
+    add_library(sm64ds_posix_host STATIC
+        posix/fiber_posix.cpp posix/msvc_crt.cpp posix/seh_posix.cpp)
+    target_include_directories(sm64ds_posix_host PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(sm64ds_posix_host PUBLIC Threads::Threads)
+    target_link_libraries(ntr PUBLIC sm64ds_posix_host)
+    # Gate S: the __try/__except emulation the actor quarantine relies on.
+    add_executable(smoke_seh posix/tests/smoke_seh.cpp)
+    target_link_libraries(smoke_seh PRIVATE sm64ds_posix_host)
     add_executable(smoke_fiber posix/tests/smoke_fiber.cpp)
     target_include_directories(smoke_fiber PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_definitions(smoke_fiber PRIVATE SM64DS_PLATFORM_PC)
@@ -1906,6 +1915,9 @@ add_library(ntr_wide_rt STATIC
     ntr/rt.cpp ntr/runtime.cpp ntr/fs.cpp ntr/bmd.cpp ntr/ipc.cpp
     ntr/smooth.cpp)
 target_include_directories(ntr_wide_rt PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/ntr/include")
+if(SM64DS_HOST_POSIX)
+    target_link_libraries(ntr_wide_rt PUBLIC sm64ds_posix_host)
+endif()
 target_include_directories(ntr_wide_rt PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(ntr_wide_rt PUBLIC NTR_WIDE_RT)
 if(MSVC)
@@ -1919,6 +1931,9 @@ add_library(ntr_hires STATIC
     ntr/rt.cpp ntr/runtime.cpp ntr/fs.cpp ntr/bmd.cpp ntr/ipc.cpp
     ntr/smooth.cpp)
 target_include_directories(ntr_hires PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/ntr/include")
+if(SM64DS_HOST_POSIX)
+    target_link_libraries(ntr_hires PUBLIC sm64ds_posix_host)
+endif()
 # ntr/runtime.cpp hosts two DS DMA globals (OSi_IrqCallbackInfo/MIi_GXDmaParams) that
 # are real save state, so it needs hal/dsstate_seg.h. PRIVATE: only this
 # library reads it, consumers keep their own include set.

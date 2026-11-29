@@ -53,6 +53,10 @@ add_compile_options(
 )
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+# The MSVC C runtime's own names (_stricmp, _snprintf, _putenv, ...), which every
+# port file sees on Windows without including anything: port/posix/msvc_crt.h.
+add_compile_options("SHELL:-include \"${CMAKE_CURRENT_LIST_DIR}/msvc_crt.h\"")
+
 if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86|i.86|AMD64|x86_64)$")
     # Stand-ins for the x86/MSVC intrinsic headers (scalar SSE, __rdtsc), ahead
     # of the system include path so `#include <emmintrin.h>` finds them.
