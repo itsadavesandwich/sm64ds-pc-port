@@ -2,7 +2,7 @@
 // port/posix/seh_posix.cpp). The per-actor quarantine
 // (port/unmatched/func_02043fdc_hostcopy.cpp) depends on exactly these
 // behaviours, so each one is proved here with a real fault, not a simulation.
-#include <windows.h>
+#include "hal/port_seh.h"
 
 #include <cstdio>
 
@@ -30,10 +30,10 @@ static int filter_av(EXCEPTION_POINTERS *ep, ULONG_PTR *addr) {
 static void test_fault_caught() {
     volatile int reached_after = 0, handled = 0;
     ULONG_PTR addr = 1;
-    __try {
+    PORT_SEH_TRY {
         touch_null();
         reached_after = 1;
-    } __except (filter_av(GetExceptionInformation(), &addr)) {
+    } PORT_SEH_EXCEPT (filter_av(GetExceptionInformation(), &addr)) {
         handled = 1;
     }
     CHECK(handled == 1);
@@ -43,9 +43,9 @@ static void test_fault_caught() {
 
 static void test_no_fault_no_handler() {
     volatile int body = 0, handled = 0;
-    __try {
+    PORT_SEH_TRY {
         body = 1;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } PORT_SEH_EXCEPT (EXCEPTION_EXECUTE_HANDLER) {
         handled = 1;
     }
     CHECK(body == 1 && handled == 0);
@@ -53,13 +53,13 @@ static void test_no_fault_no_handler() {
 
 static void test_continue_search_reaches_outer() {
     volatile int inner_filter = 0, outer = 0, inner_handler = 0;
-    __try {
-        __try {
+    PORT_SEH_TRY {
+        PORT_SEH_TRY {
             touch_null();
-        } __except (inner_filter = 1, EXCEPTION_CONTINUE_SEARCH) {
+        } PORT_SEH_EXCEPT (inner_filter = 1, EXCEPTION_CONTINUE_SEARCH) {
             inner_handler = 1;
         }
-    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION) {
+    } PORT_SEH_EXCEPT (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION) {
         outer = 1;
     }
     CHECK(inner_filter == 1 && inner_handler == 0 && outer == 1);
@@ -69,9 +69,9 @@ static void test_raise() {
     volatile DWORD code = 0;
     volatile ULONG_PTR arg = 0;
     const ULONG_PTR args[1] = {0x1234};
-    __try {
+    PORT_SEH_TRY {
         RaiseException(0xE0000001u, 0, 1, args);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } PORT_SEH_EXCEPT (EXCEPTION_EXECUTE_HANDLER) {
         code = GetExceptionCode();
         arg = GetExceptionInformation()->ExceptionRecord->ExceptionInformation[0];
     }
@@ -82,9 +82,9 @@ static void test_break_leaves_the_loop() {
     volatile int iterations = 0;
     for (int i = 0; i < 10; ++i) {
         ++iterations;
-        __try {
+        PORT_SEH_TRY {
             if (i == 2) break;                           // the user's loop
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        } PORT_SEH_EXCEPT (EXCEPTION_EXECUTE_HANDLER) {
         }
     }
     CHECK(iterations == 3);
@@ -94,9 +94,9 @@ static void test_many_faults() {
     // The quarantine can fire every frame: the chain must not leak.
     int caught = 0;
     for (int i = 0; i < 1000; ++i) {
-        __try {
+        PORT_SEH_TRY {
             touch_null();
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        } PORT_SEH_EXCEPT (EXCEPTION_EXECUTE_HANDLER) {
             ++caught;
         }
     }

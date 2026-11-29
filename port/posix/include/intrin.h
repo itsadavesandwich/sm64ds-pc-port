@@ -13,5 +13,7 @@ static inline unsigned long long __rdtsc(void) {
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (unsigned long long)ts.tv_sec * 1000000000ull + (unsigned long long)ts.tv_nsec;
 }
+/* __cpuid: no x86 CPUID here; every leaf reads as zero (no brand string). */
+static inline void __cpuid(int r[4], int) { r[0] = r[1] = r[2] = r[3] = 0; }
 #define _ReadWriteBarrier() __asm__ __volatile__("" ::: "memory")
 #endif

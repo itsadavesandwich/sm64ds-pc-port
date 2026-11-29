@@ -901,6 +901,9 @@ extern "C" void hal_fill_blendmodelanim_vtable(void);
    of the two fills won and why, is in the comment above
    port_fill_common_model_vtable there. This gate keeps only the reference. */
 extern "C" {
+#if defined(SM64DS_HOST_POSIX)
+extern
+#endif
 void *_ZTV17dExtCommonModel_c[];
 void port_fill_common_model_vtable(void);
 }

@@ -45,15 +45,15 @@ int sm64ds_crt_putenv_s(const char *name, const char *value);
 
 /* <intrin.h>, the parts that are not x86 instructions. */
 #define __debugbreak() __builtin_trap()
-#define _ReturnAddress() __builtin_return_address(0)
+/* _ReturnAddress is clang's own builtin under -fms-extensions. */
 /* x86 RECEIVER PROBES. The port's thunks read the word above their return
    address to tell a receiver passed in ECX (thiscall/fastcall) from one pushed
    on the stack (cdecl), because MSVC x86 has several calling conventions and
    ROM-shaped calls can arrive in either. AAPCS has one: the receiver is always
    r0, which is the register argument every probe falls back to. So the "slot"
-   handed back here holds NULL above it, and every probe takes the register. */
-extern void *const sm64ds_crt_null_ret_slot[2];
-#define _AddressOfReturnAddress() ((void *)sm64ds_crt_null_ret_slot)
+   handed back here holds NULL above it, and every probe takes the register.
+   A real function with the signature the port's own files declare it with. */
+void *_AddressOfReturnAddress(void);
 
 #ifdef __cplusplus
 }

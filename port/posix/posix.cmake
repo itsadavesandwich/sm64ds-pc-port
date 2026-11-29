@@ -95,6 +95,12 @@ function(port_posix_translate_msvc_source_options)
             if(_s MATCHES "^\\$<")
                 continue()
             endif()
+            foreach(_mc IN LISTS PORT_POSIX_MS_COMPAT_TU)
+                string(REGEX REPLACE "[.](c|cpp)$" "" _mc_stem "${_mc}")
+                if(_s MATCHES "/${_mc_stem}[.](c|cpp)$")
+                    set_property(SOURCE "${_s}" APPEND PROPERTY COMPILE_OPTIONS -fms-compatibility)
+                endif()
+            endforeach()
             get_source_file_property(_opts "${_s}" COMPILE_OPTIONS)
             if(NOT _opts)
                 continue()
@@ -131,3 +137,28 @@ function(port_posix_translate_msvc_source_options)
 endfunction()
 cmake_language(DEFER DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
                CALL port_posix_translate_msvc_source_options)
+
+# ---- DECOMP TUs THAT CLANG REJECTS AS WRITTEN -------------------------------
+# Recovered code redeclares ROM globals inside functions with differing types,
+# and mixes C and C++ linkage on one variable; mwccarm and MSVC accept both.
+# On this host these TUs go through the whole-TU hostgen copy (build dir only),
+# and port/posix/tools/redecl.py gives each block-scope extern its own name
+# bound to the same symbol (__asm__ label) and aligns the linkage. The object
+# code is the same; nothing in decomp/ or the patch layer changes.
+set(PORT_POSIX_REDECL_TU
+    src/game/actors/d_a_gmch.cpp
+    src/game/actors/d_a_mip.cpp
+    src/game/actors/d_a_mky.cpp
+    src/game/actors/d_a_demo.cpp
+    src/game/player/d_a_ply_methods.cpp
+    src/game/stages/d_s_entry_entry.cpp
+    src/minigames/d_s_mg_panel.cpp
+    src/minigames/d_s_mg_luigi.cpp)
+# Of those, the ones that are not already whole-TU hostgen copies upstream.
+set(PORT_POSIX_EXTRA_HOSTGEN_TU src/minigames/d_s_mg_luigi.cpp)
+# `goto` past a declaration with an initializer: MSVC allows it, clang only in
+# MS-compatibility mode (which these TUs, unlike most, can take: they include no
+# system header that the mode breaks).
+set(PORT_POSIX_MS_COMPAT_TU
+    src/game/actors/d_a_bombking.cpp
+    src/game/player/d_a_ply_methods.cpp)

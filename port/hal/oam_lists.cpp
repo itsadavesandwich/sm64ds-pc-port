@@ -35,6 +35,7 @@
 #include <cstring>
 
 #include <windows.h>
+#include "hal/port_seh.h"
 
 extern "C" {
 
@@ -212,10 +213,10 @@ extern "C" int hal_oam_walk_probe(void)
     data_0209e664 = 0;
     int faulted = 0;
     unsigned long at = 0;
-    __try {
+    PORT_SEH_TRY {
         port_ol_oam_render10(0, pg, 0x108, 64, 2, 1,
                                                     0x1000, 0x1000, 0, -1);
-    } __except (at = (unsigned long)GetExceptionInformation()
+    } PORT_SEH_EXCEPT (at = (unsigned long)GetExceptionInformation()
                          ->ExceptionRecord->ExceptionInformation[1],
                 GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION
                     ? EXCEPTION_EXECUTE_HANDLER
@@ -250,10 +251,10 @@ extern "C" int hal_oam_walk_probe(void)
         data_0209e664 = 0;
         int hit = 0;
         unsigned long real_at = 0;
-        __try {
+        PORT_SEH_TRY {
             port_ol_oam_render10(0, was, 0x108, 64, 2, 1,
                                                         0x1000, 0x1000, 0, -1);
-        } __except (real_at = (unsigned long)GetExceptionInformation()
+        } PORT_SEH_EXCEPT (real_at = (unsigned long)GetExceptionInformation()
                                   ->ExceptionRecord->ExceptionInformation[1],
                     GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION
                         ? EXCEPTION_EXECUTE_HANDLER
@@ -276,9 +277,9 @@ extern "C" int hal_oam_walk_probe(void)
         const unsigned short *a = (const unsigned short *)was;
         long n = 0;
         int scan_hit = 0;
-        __try {
+        PORT_SEH_TRY {
             while (a[n * 4 + 3] != 0xffff) ++n;
-        } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION
+        } PORT_SEH_EXCEPT (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION
                         ? EXCEPTION_EXECUTE_HANDLER
                         : EXCEPTION_CONTINUE_SEARCH) {
             scan_hit = 1;

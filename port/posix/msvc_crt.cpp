@@ -7,7 +7,11 @@
 
 extern "C" {
 
-void *const sm64ds_crt_null_ret_slot[2] = {nullptr, nullptr};
+static void *const sm64ds_crt_null_ret_slot[2] = {nullptr, nullptr};
+
+__attribute__((noinline)) void *_AddressOfReturnAddress(void) {
+    return const_cast<void **>(sm64ds_crt_null_ret_slot);
+}
 
 int sm64ds_crt_stricmp(const char *a, const char *b) { return strcasecmp(a, b); }
 int sm64ds_crt_strnicmp(const char *a, const char *b, size_t n) { return strncasecmp(a, b, n); }

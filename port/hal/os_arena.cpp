@@ -11,7 +11,7 @@
 #include "dsstate_seg.h"
 #include <stdio.h>
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(SM64DS_HOST_POSIX)
 #include <windows.h>
 #endif
 

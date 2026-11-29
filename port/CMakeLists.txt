@@ -1306,6 +1306,10 @@ list(REMOVE_DUPLICATES PORT_HOSTGEN_TU)
 
 # Whole-TU host copies that REPLACE a src TU (see each copy's header). The
 # end-of-file reroute maps any remaining row naming the src TU onto the copy.
+if(SM64DS_HOST_POSIX)
+    # port/posix/posix.cmake: TUs that need a build-dir copy on this host only.
+    list(APPEND PORT_HOSTGEN_TU ${PORT_POSIX_EXTRA_HOSTGEN_TU})
+endif()
 list(REMOVE_DUPLICATES PORT_HOSTGEN_TU)
 get_filename_component(PORT_HOSTGEN_TU_ROOT "${DECOMP_ROOT}" ABSOLUTE)
 set(PORT_HOSTGEN_TU_GEN "")
@@ -1326,11 +1330,19 @@ foreach(_hgt_rel IN LISTS PORT_HOSTGEN_TU)
     if(NOT _hgt_xd EQUAL -1)
         set(_hgt_flags --extern-data)
     endif()
+    set(_hgt_post "")
+    set(_hgt_post_dep "")
+    if(SM64DS_HOST_POSIX AND _hgt_rel IN_LIST PORT_POSIX_REDECL_TU)
+        set(_hgt_post COMMAND python "${CMAKE_CURRENT_SOURCE_DIR}/posix/tools/redecl.py" "${_hgt_out}")
+        set(_hgt_post_dep "${CMAKE_CURRENT_SOURCE_DIR}/posix/tools/redecl.py")
+    endif()
     add_custom_command(OUTPUT "${_hgt_out}"
         COMMAND ${PORT_HOSTGEN}
                 --out "${CMAKE_BINARY_DIR}/host-src" ${_hgt_flags} ${_hgt_rel}
+        ${_hgt_post}
         DEPENDS "${_hgt_in}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tools/hostgen.py" "${CMAKE_CURRENT_SOURCE_DIR}/tools/hostgen_portsync2.py" "${CMAKE_CURRENT_SOURCE_DIR}/tools/hostgen_portsync3.py"
+                ${_hgt_post_dep}
         COMMENT "hostgen ${_hgt_rel}")
     file(RELATIVE_PATH _hgt_row "${PORT_HOSTGEN_TU_ROOT}" "${_hgt_out}")
     set("PORT_HOSTGEN_TU_ROW_${_hgt_rel}" "${_hgt_row}")
@@ -1874,12 +1886,14 @@ if(SM64DS_HOST_POSIX)
     # does. Gate F proves the fibers: port/posix/tests/smoke_fiber.cpp.
     find_package(Threads REQUIRED)
     add_library(sm64ds_posix_host STATIC
-        posix/fiber_posix.cpp posix/msvc_crt.cpp posix/seh_posix.cpp)
+        posix/fiber_posix.cpp posix/msvc_crt.cpp posix/seh_posix.cpp
+        posix/win32_posix.cpp)
     target_include_directories(sm64ds_posix_host PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(sm64ds_posix_host PUBLIC Threads::Threads)
     target_link_libraries(ntr PUBLIC sm64ds_posix_host)
     # Gate S: the __try/__except emulation the actor quarantine relies on.
     add_executable(smoke_seh posix/tests/smoke_seh.cpp)
+    target_include_directories(smoke_seh PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(smoke_seh PRIVATE sm64ds_posix_host)
     add_executable(smoke_fiber posix/tests/smoke_fiber.cpp)
     target_include_directories(smoke_fiber PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -23545,7 +23559,13 @@ set(PORT_TAILPAD_FADERCOLOR_SOURCES
     src/runtime/graphics/fader/d_wipe.cpp
     src/runtime/graphics/fader/d_wipe.cpp
     )
-if(MSVC)
+# THE POSIX HOST TAKES THESE TOO, and for a different reason: it does not need
+# the tail fix (its Itanium ABI already starts a derived class's fields at the
+# base's data size, so capping the base's alignment changes no offset), but
+# tools/hostgen*.py rows were written against the include order these headers
+# create (daObjFl_Seesaw_c's MWCC_SPELLING row, for one), so the generated
+# copies only compile with them in front.
+if(MSVC OR SM64DS_HOST_POSIX)
     foreach(_tp_row IN ITEMS
             "dBgActor_c_TailPad_HostAbi.h;PORT_TAILPAD_DBGACTOR_SOURCES"
             "FaderColor_TailPad_HostAbi.h;PORT_TAILPAD_FADERCOLOR_SOURCES")

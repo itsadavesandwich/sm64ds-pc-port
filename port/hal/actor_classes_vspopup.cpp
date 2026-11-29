@@ -293,6 +293,9 @@ int *_ZN13daObjNumber_cD0Ev(int *self);
 extern "C++" struct daObjNumber_c *daObjNumber_c_classInit();                        /* installs _ZTV15InvisibleSecret */
 extern unsigned char g_profile_OBJ_NUMBER[];         /* ov002 0x0210b0c8 */
 int _ZTV15InvisibleSecret[31];
+#if defined(SM64DS_HOST_POSIX)
+extern
+#endif
 int _ZTV13daObjNumber_c[];    /* RTTI alias, ONE speller (_ZN6NumberD0Ev),
                                  not a shared placeholder -- aliased below. */
 

@@ -24,6 +24,7 @@
 #define _GNU_SOURCE 1
 #endif
 #include <errno.h>
+#include <stddef.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
@@ -79,6 +80,12 @@ typedef BYTE *LPBYTE, *PBYTE;
 typedef LONG *PLONG;
 typedef BOOL *LPBOOL;
 typedef long HRESULT;
+typedef uint8_t UINT8;
+typedef uint16_t UINT16;
+typedef uint32_t UINT32;
+typedef int32_t INT32;
+typedef uint64_t UINT64;
+typedef int64_t INT64;
 typedef ULONG_PTR WPARAM;
 typedef LONG_PTR LPARAM, LRESULT;
 typedef WORD ATOM;
@@ -116,7 +123,23 @@ typedef struct _SECURITY_ATTRIBUTES {
     DWORD nLength; LPVOID lpSecurityDescriptor; BOOL bInheritHandle;
 } SECURITY_ATTRIBUTES, *LPSECURITY_ATTRIBUTES;
 
+typedef struct _GUID {
+    unsigned int Data1;
+    unsigned short Data2, Data3;
+    unsigned char Data4[8];
+} GUID, IID, CLSID, *LPGUID;
+#ifdef __cplusplus
+typedef const GUID &REFGUID;
+typedef const IID &REFIID;
+typedef const CLSID &REFCLSID;
+#else
+typedef const GUID *REFGUID;
+typedef const IID *REFIID;
+typedef const CLSID *REFCLSID;
+#endif
+#define FIELD_OFFSET(type, field) ((LONG)offsetof(type, field))
 #define WINAPI
+typedef BOOL (*WNDENUMPROC)(HWND, LPARAM);
 #define APIENTRY
 #define CALLBACK
 #define NTAPI
@@ -289,17 +312,36 @@ static inline BOOL GetProcessTimes(HANDLE, FILETIME *c, FILETIME *e, FILETIME *k
 static inline void ExitProcess(UINT code) { exit((int)code); }
 static inline BOOL TerminateProcess(HANDLE, UINT code) { _exit((int)code); }
 
-/* ---- handles: nothing creates a kernel object on this host ----------------- */
-static inline BOOL CloseHandle(HANDLE) { return TRUE; }
-static inline DWORD WaitForSingleObject(HANDLE, DWORD) { return WAIT_FAILED; }
-static inline BOOL SetEvent(HANDLE) { return FALSE; }
-static inline BOOL ResetEvent(HANDLE) { return FALSE; }
-static inline HANDLE CreateEventA(LPSECURITY_ATTRIBUTES, BOOL, BOOL, LPCSTR) { return NULL; }
+/* ---- kernel objects: threads and events (port/posix/win32_posix.cpp) ------- */
+typedef DWORD(WINAPI *LPTHREAD_START_ROUTINE)(LPVOID);
+HANDLE CreateThread(LPSECURITY_ATTRIBUTES, SIZE_T stack, LPTHREAD_START_ROUTINE fn, LPVOID arg,
+                    DWORD flags, LPDWORD id);
+HANDLE CreateEventA(LPSECURITY_ATTRIBUTES, BOOL manual_reset, BOOL initial, LPCSTR);
+BOOL SetEvent(HANDLE);
+BOOL ResetEvent(HANDLE);
+DWORD WaitForSingleObject(HANDLE, DWORD ms);
+BOOL CloseHandle(HANDLE);
+BOOL GetExitCodeThread(HANDLE, LPDWORD);
+/* Suspending another thread has no POSIX equivalent; callers treat -1 as
+   failure, which is what Win32 returns for a thread it cannot suspend. */
+static inline DWORD SuspendThread(HANDLE) { return (DWORD)-1; }
+static inline DWORD ResumeThread(HANDLE) { return (DWORD)-1; }
+#define DUPLICATE_SAME_ACCESS 2u
+static inline BOOL DuplicateHandle(HANDLE, HANDLE src, HANDLE, HANDLE *dst, DWORD, BOOL, DWORD) {
+    *dst = src;
+    return TRUE;
+}
+#define STILL_ACTIVE 259u
 
 /* ---- modules: the Windows DLLs are absent here ----------------------------- */
 static inline HMODULE LoadLibraryA(LPCSTR) { return NULL; }
 static inline HMODULE LoadLibraryExA(LPCSTR, HANDLE, DWORD) { return NULL; }
-static inline HMODULE GetModuleHandleA(LPCSTR) { return NULL; }
+/* The executable itself is the one module there is: GetModuleHandleA(NULL)
+   answers a small PE header that describes this ELF image (one executable
+   section spanning its code), so the port's image-walking diagnostics work.
+   Any named module (user32.dll, ...) is absent. */
+HMODULE sm64ds_win_self_module(void);
+static inline HMODULE GetModuleHandleA(LPCSTR name) { return name ? NULL : sm64ds_win_self_module(); }
 static inline FARPROC GetProcAddress(HMODULE, LPCSTR) { return NULL; }
 static inline BOOL FreeLibrary(HMODULE) { return TRUE; }
 static inline DWORD GetModuleFileNameA(HMODULE, LPSTR buf, DWORD cap) {
@@ -528,6 +570,443 @@ static inline int MessageBoxA(HWND, LPCSTR text, LPCSTR caption, UINT) {
 static inline SHORT GetAsyncKeyState(int) { return 0; }
 static inline SHORT GetKeyState(int) { return 0; }
 
+/* ---- strings ------------------------------------------------------------- */
+typedef char *LPCH;
+static inline LPSTR lstrcpyA(LPSTR d, LPCSTR s) { return strcpy(d, s); }
+static inline LPSTR lstrcatA(LPSTR d, LPCSTR s) { return strcat(d, s); }
+/* Copies at most n-1 characters and always terminates, as Win32 does. */
+static inline LPSTR lstrcpynA(LPSTR d, LPCSTR s, int n) {
+    if (n <= 0) return d;
+    strncpy(d, s, (size_t)n - 1);
+    d[n - 1] = 0;
+    return d;
+}
+static inline int lstrlenA(LPCSTR s) { return s ? (int)strlen(s) : 0; }
+static inline int lstrcmpiA(LPCSTR a, LPCSTR b) { return strcasecmp(a, b); }
+#define ERROR_FILE_EXISTS 80L
+#define ERROR_ACCESS_DENIED 5L
+#define ERROR_PATH_NOT_FOUND 3L
+
+/* ---- more files ------------------------------------------------------------ */
+#define FILE_BEGIN 0u
+#define FILE_CURRENT 1u
+#define FILE_END 2u
+#define INVALID_SET_FILE_POINTER 0xFFFFFFFFu
+static inline BOOL GetFileSizeEx(HANDLE h, LARGE_INTEGER *sz) {
+    struct stat st;
+    if (fstat(sm64ds_win_fd(h), &st) != 0) return FALSE;
+    sz->QuadPart = (LONGLONG)st.st_size;
+    return TRUE;
+}
+static inline DWORD GetFileSize(HANDLE h, LPDWORD high) {
+    LARGE_INTEGER sz;
+    if (!GetFileSizeEx(h, &sz)) return 0xFFFFFFFFu;
+    if (high) *high = (DWORD)(sz.QuadPart >> 32);
+    return (DWORD)sz.QuadPart;
+}
+static inline DWORD SetFilePointer(HANDLE h, LONG lo, PLONG hi, DWORD how) {
+    off_t off = (off_t)lo;
+    off_t r;
+    if (hi) off |= (off_t)*hi << 32;
+    r = lseek(sm64ds_win_fd(h), off, how == FILE_END ? SEEK_END : how == FILE_CURRENT ? SEEK_CUR : SEEK_SET);
+    if (r < 0) return INVALID_SET_FILE_POINTER;
+    if (hi) *hi = (LONG)((long long)r >> 32);
+    return (DWORD)r;
+}
+static inline LONG CompareFileTime(const FILETIME *a, const FILETIME *b) {
+    ULONGLONG x = ((ULONGLONG)a->dwHighDateTime << 32) | a->dwLowDateTime;
+    ULONGLONG y = ((ULONGLONG)b->dwHighDateTime << 32) | b->dwLowDateTime;
+    return x < y ? -1 : x > y ? 1 : 0;
+}
+typedef struct _WIN32_FIND_DATAA {
+    DWORD dwFileAttributes;
+    FILETIME ftCreationTime, ftLastAccessTime, ftLastWriteTime;
+    DWORD nFileSizeHigh, nFileSizeLow, dwReserved0, dwReserved1;
+    CHAR cFileName[MAX_PATH];
+    CHAR cAlternateFileName[14];
+} WIN32_FIND_DATAA, *LPWIN32_FIND_DATAA;
+/* "dir\\pattern" with * and ? in the last component (port/posix/win32_posix.cpp). */
+HANDLE FindFirstFileA(LPCSTR pattern, WIN32_FIND_DATAA *out);
+BOOL FindNextFileA(HANDLE, WIN32_FIND_DATAA *out);
+BOOL FindClose(HANDLE);
+
+/* ---- console ------------------------------------------------------------- */
+#define STD_INPUT_HANDLE ((DWORD)-10)
+#define STD_OUTPUT_HANDLE ((DWORD)-11)
+#define STD_ERROR_HANDLE ((DWORD)-12)
+#define CTRL_C_EVENT 0u
+#define CTRL_BREAK_EVENT 1u
+#define CTRL_CLOSE_EVENT 2u
+#define CTRL_LOGOFF_EVENT 5u
+#define CTRL_SHUTDOWN_EVENT 6u
+typedef BOOL(WINAPI *PHANDLER_ROUTINE)(DWORD);
+static inline HANDLE GetStdHandle(DWORD which) {
+    int fd = which == STD_INPUT_HANDLE ? 0 : which == STD_OUTPUT_HANDLE ? 1 : 2;
+    return (HANDLE)(intptr_t)(fd + 1);
+}
+/* Ctrl-C ends the process the POSIX way; there is no close/logoff event. */
+static inline BOOL SetConsoleCtrlHandler(PHANDLER_ROUTINE, BOOL) { return TRUE; }
+
+/* ---- the thread's stack bounds (the TEB's NT_TIB) -------------------------- */
+typedef struct _NT_TIB {
+    PVOID ExceptionList, StackBase, StackLimit, SubSystemTib, FiberData, ArbitraryUserPointer;
+    struct _NT_TIB *Self;
+} NT_TIB;
+/* StackBase is the high end, StackLimit the low end, as on Windows. */
+NT_TIB *sm64ds_win_current_tib(void);
+#define NtCurrentTeb() ((void *)sm64ds_win_current_tib())
+
+/* ---- stack traces ---------------------------------------------------------- */
+typedef ULONG *PULONG;
+USHORT CaptureStackBackTrace(ULONG skip, ULONG count, PVOID *frames, PULONG hash);
+
+/* ---- the PE image (see GetModuleHandleA) ----------------------------------- */
+#define IMAGE_DOS_SIGNATURE 0x5A4Du
+#define IMAGE_NT_SIGNATURE 0x00004550u
+#define IMAGE_SIZEOF_SHORT_NAME 8
+#define IMAGE_SCN_CNT_CODE 0x00000020u
+#define IMAGE_SCN_MEM_EXECUTE 0x20000000u
+#define IMAGE_SCN_MEM_READ 0x40000000u
+#define IMAGE_SCN_MEM_WRITE 0x80000000u
+#define IMAGE_NUMBEROF_DIRECTORY_ENTRIES 16
+typedef struct _IMAGE_DOS_HEADER {
+    WORD e_magic, e_cblp, e_cp, e_crlc, e_cparhdr, e_minalloc, e_maxalloc, e_ss, e_sp, e_csum,
+         e_ip, e_cs, e_lfarlc, e_ovno, e_res[4], e_oemid, e_oeminfo, e_res2[10];
+    LONG e_lfanew;
+} IMAGE_DOS_HEADER, *PIMAGE_DOS_HEADER;
+typedef struct _IMAGE_FILE_HEADER {
+    WORD Machine, NumberOfSections;
+    DWORD TimeDateStamp, PointerToSymbolTable, NumberOfSymbols;
+    WORD SizeOfOptionalHeader, Characteristics;
+} IMAGE_FILE_HEADER;
+typedef struct _IMAGE_DATA_DIRECTORY { DWORD VirtualAddress, Size; } IMAGE_DATA_DIRECTORY;
+typedef struct _IMAGE_OPTIONAL_HEADER32 {
+    WORD Magic;
+    BYTE MajorLinkerVersion, MinorLinkerVersion;
+    DWORD SizeOfCode, SizeOfInitializedData, SizeOfUninitializedData, AddressOfEntryPoint,
+          BaseOfCode, BaseOfData, ImageBase, SectionAlignment, FileAlignment;
+    WORD MajorOperatingSystemVersion, MinorOperatingSystemVersion, MajorImageVersion,
+         MinorImageVersion, MajorSubsystemVersion, MinorSubsystemVersion;
+    DWORD Win32VersionValue, SizeOfImage, SizeOfHeaders, CheckSum;
+    WORD Subsystem, DllCharacteristics;
+    DWORD SizeOfStackReserve, SizeOfStackCommit, SizeOfHeapReserve, SizeOfHeapCommit,
+          LoaderFlags, NumberOfRvaAndSizes;
+    IMAGE_DATA_DIRECTORY DataDirectory[IMAGE_NUMBEROF_DIRECTORY_ENTRIES];
+} IMAGE_OPTIONAL_HEADER32, IMAGE_OPTIONAL_HEADER;
+typedef struct _IMAGE_NT_HEADERS32 {
+    DWORD Signature;
+    IMAGE_FILE_HEADER FileHeader;
+    IMAGE_OPTIONAL_HEADER32 OptionalHeader;
+} IMAGE_NT_HEADERS32, IMAGE_NT_HEADERS, *PIMAGE_NT_HEADERS32, *PIMAGE_NT_HEADERS;
+typedef struct _IMAGE_SECTION_HEADER {
+    BYTE Name[IMAGE_SIZEOF_SHORT_NAME];
+    union { DWORD PhysicalAddress, VirtualSize; } Misc;
+    DWORD VirtualAddress, SizeOfRawData, PointerToRawData, PointerToRelocations,
+          PointerToLinenumbers;
+    WORD NumberOfRelocations, NumberOfLinenumbers;
+    DWORD Characteristics;
+} IMAGE_SECTION_HEADER, *PIMAGE_SECTION_HEADER;
+#define IMAGE_FIRST_SECTION(nt)                                                \
+    ((PIMAGE_SECTION_HEADER)((ULONG_PTR)(nt) + offsetof(IMAGE_NT_HEADERS32, OptionalHeader) + \
+                             ((PIMAGE_NT_HEADERS32)(nt))->FileHeader.SizeOfOptionalHeader))
+
+/* ---- system information ---------------------------------------------------- */
+typedef struct _MEMORYSTATUSEX {
+    DWORD dwLength, dwMemoryLoad;
+    ULONGLONG ullTotalPhys, ullAvailPhys, ullTotalPageFile, ullAvailPageFile, ullTotalVirtual,
+              ullAvailVirtual, ullAvailExtendedVirtual;
+} MEMORYSTATUSEX, *LPMEMORYSTATUSEX;
+typedef struct _SYSTEM_POWER_STATUS {
+    BYTE ACLineStatus, BatteryFlag, BatteryLifePercent, SystemStatusFlag;
+    DWORD BatteryLifeTime, BatteryFullLifeTime;
+} SYSTEM_POWER_STATUS, *LPSYSTEM_POWER_STATUS;
+#define PAGE_EXECUTE 0x10u
+#define PAGE_EXECUTE_WRITECOPY 0x80u
+#define PAGE_WRITECOPY 0x08u
+#define CONTEXT_INTEGER 0x10002u
+
+/* ---- the Windows GUI's types (no window exists on this host) --------------- */
+typedef LRESULT(CALLBACK *WNDPROC)(HWND, UINT, WPARAM, LPARAM);
+typedef struct tagMSG {
+    HWND hwnd;
+    UINT message;
+    WPARAM wParam;
+    LPARAM lParam;
+    DWORD time;
+    POINT pt;
+} MSG, *LPMSG;
+typedef struct tagWNDCLASSA {
+    UINT style;
+    WNDPROC lpfnWndProc;
+    int cbClsExtra, cbWndExtra;
+    HINSTANCE hInstance;
+    HICON hIcon;
+    HCURSOR hCursor;
+    HBRUSH hbrBackground;
+    LPCSTR lpszMenuName, lpszClassName;
+} WNDCLASSA;
+typedef struct tagBITMAPINFOHEADER {
+    DWORD biSize;
+    LONG biWidth, biHeight;
+    WORD biPlanes, biBitCount;
+    DWORD biCompression, biSizeImage;
+    LONG biXPelsPerMeter, biYPelsPerMeter;
+    DWORD biClrUsed, biClrImportant;
+} BITMAPINFOHEADER;
+typedef struct tagRGBQUAD { BYTE rgbBlue, rgbGreen, rgbRed, rgbReserved; } RGBQUAD;
+typedef struct tagBITMAPINFO { BITMAPINFOHEADER bmiHeader; RGBQUAD bmiColors[1]; } BITMAPINFO;
+typedef struct tagMONITORINFO { DWORD cbSize; RECT rcMonitor, rcWork; DWORD dwFlags; } MONITORINFO;
+typedef struct tagWINDOWPLACEMENT {
+    UINT length, flags, showCmd;
+    POINT ptMinPosition, ptMaxPosition;
+    RECT rcNormalPosition;
+} WINDOWPLACEMENT;
+typedef struct _devicemodeA {
+    BYTE dmDeviceName[32];
+    WORD dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
+    DWORD dmFields;
+    POINT dmPosition;
+    DWORD dmDisplayOrientation, dmDisplayFixedOutput;
+    short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+    BYTE dmFormName[32];
+    WORD dmLogPixels;
+    DWORD dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
+    DWORD dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2,
+          dmPanningWidth, dmPanningHeight;
+} DEVMODEA;
+#define ENUM_CURRENT_SETTINGS ((DWORD)-1)
+#define MONITOR_DEFAULTTONULL 0u
+#define MONITOR_DEFAULTTOPRIMARY 1u
+#define MONITOR_DEFAULTTONEAREST 2u
+#define MONITORINFOF_PRIMARY 1u
+#define VK_LBUTTON 0x01
+#define VK_RBUTTON 0x02
+#define VK_MBUTTON 0x04
+#define VK_BACK 0x08
+#define VK_TAB 0x09
+#define VK_RETURN 0x0D
+#define VK_SHIFT 0x10
+#define VK_CONTROL 0x11
+#define VK_MENU 0x12
+#define VK_PAUSE 0x13
+#define VK_ESCAPE 0x1B
+#define VK_SPACE 0x20
+#define VK_PRIOR 0x21
+#define VK_NEXT 0x22
+#define VK_END 0x23
+#define VK_HOME 0x24
+#define VK_LEFT 0x25
+#define VK_UP 0x26
+#define VK_RIGHT 0x27
+#define VK_DOWN 0x28
+#define VK_INSERT 0x2D
+#define VK_DELETE 0x2E
+#define VK_F1 0x70
+#define VK_F2 0x71
+#define VK_F3 0x72
+#define VK_F4 0x73
+#define VK_F5 0x74
+#define VK_F6 0x75
+#define VK_F7 0x76
+#define VK_F8 0x77
+#define VK_F9 0x78
+#define VK_F10 0x79
+#define VK_F11 0x7A
+#define VK_F12 0x7B
+#define VK_LSHIFT 0xA0
+#define VK_RSHIFT 0xA1
+#define VK_LCONTROL 0xA2
+#define VK_RCONTROL 0xA3
+#define VK_OEM_PLUS 0xBB
+#define VK_OEM_MINUS 0xBD
+
+/* ---- fibers: port/posix/fiber_posix.h ------------------------------------- */
+typedef void(WINAPI *LPFIBER_START_ROUTINE)(LPVOID);
+#ifdef __cplusplus
+}
+#endif
+#include "../fiber_posix.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+static inline LPVOID ConvertThreadToFiber(LPVOID) { return sm64ds_fiber_convert_thread(); }
+static inline BOOL ConvertFiberToThread(void) { sm64ds_fiber_unconvert_thread(); return TRUE; }
+static inline LPVOID GetCurrentFiber(void) { return sm64ds_fiber_current(); }
+static inline LPVOID CreateFiber(SIZE_T stack, LPFIBER_START_ROUTINE fn, LPVOID arg) {
+    return sm64ds_fiber_create(stack, (void (*)(void *))fn, arg);
+}
+static inline void SwitchToFiber(LPVOID f) { sm64ds_fiber_switch((sm64ds_fiber *)f); }
+static inline void DeleteFiber(LPVOID f) { sm64ds_fiber_delete((sm64ds_fiber *)f); }
+
+/* ---- more time ------------------------------------------------------------- */
+static inline void GetSystemTimePreciseAsFileTime(FILETIME *ft) { GetSystemTimeAsFileTime(ft); }
+static inline BOOL GetThreadTimes(HANDLE, FILETIME *c, FILETIME *e, FILETIME *k, FILETIME *u) {
+    struct timespec ts;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+    ULONGLONG t = (ULONGLONG)ts.tv_sec * 10000000ull + (ULONGLONG)ts.tv_nsec / 100ull;
+    memset(c, 0, sizeof *c); memset(e, 0, sizeof *e); memset(k, 0, sizeof *k);
+    u->dwLowDateTime = (DWORD)t;
+    u->dwHighDateTime = (DWORD)(t >> 32);
+    return TRUE;
+}
+typedef void(CALLBACK *PTIMERAPCROUTINE)(LPVOID, DWORD, DWORD);
+#define TIMER_ALL_ACCESS 0x1F0003u
+#define EVENT_MODIFY_STATE 0x2u
+/* No named kernel objects and no high-resolution waitable timer here: both
+   report absence, and the pacer falls back to its own sleep. */
+static inline HANDLE OpenEventA(DWORD, BOOL, LPCSTR) { return NULL; }
+static inline HANDLE CreateWaitableTimerExW(LPSECURITY_ATTRIBUTES, LPCWSTR, DWORD, DWORD) { return NULL; }
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x2u
+static inline BOOL SetWaitableTimer(HANDLE, const LARGE_INTEGER *, LONG, PTIMERAPCROUTINE, LPVOID, BOOL) { return FALSE; }
+#define THREAD_PRIORITY_NORMAL 0
+#define THREAD_PRIORITY_ABOVE_NORMAL 1
+#define THREAD_PRIORITY_HIGHEST 2
+#define THREAD_PRIORITY_TIME_CRITICAL 15
+
+/* ---- processes ------------------------------------------------------------- */
+extern char **environ;
+#define _environ environ
+typedef struct _STARTUPINFOA {
+    DWORD cb;
+    LPSTR lpReserved, lpDesktop, lpTitle;
+    DWORD dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+    WORD wShowWindow, cbReserved2;
+    LPBYTE lpReserved2;
+    HANDLE hStdInput, hStdOutput, hStdError;
+} STARTUPINFOA;
+typedef struct _PROCESS_INFORMATION {
+    HANDLE hProcess, hThread;
+    DWORD dwProcessId, dwThreadId;
+} PROCESS_INFORMATION;
+#define STARTF_USESHOWWINDOW 0x1u
+static inline BOOL GetExitCodeProcess(HANDLE, LPDWORD code) { *code = 0; return FALSE; }
+static inline void GetStartupInfoA(STARTUPINFOA *si) { memset(si, 0, sizeof *si); si->cb = sizeof *si; }
+/* Relaunching through CreateProcessA is a Windows-console convenience (the
+   debug menu's level row); on this host it reports failure and the caller
+   stays in the running process. */
+static inline BOOL CreateProcessA(LPCSTR, LPSTR, LPSECURITY_ATTRIBUTES, LPSECURITY_ATTRIBUTES, BOOL,
+                                  DWORD, LPVOID, LPCSTR, STARTUPINFOA *, PROCESS_INFORMATION *pi) {
+    if (pi) memset(pi, 0, sizeof *pi);
+    errno = ENOSYS;
+    return FALSE;
+}
+/* Only this process's own memory is ever read here; a bad range fails, as it
+   does on Windows, instead of faulting. */
+static inline BOOL ReadProcessMemory(HANDLE, LPCVOID from, LPVOID to, SIZE_T n, SIZE_T *done) {
+    if (sm64ds_win_bad_ptr(from, n)) { if (done) *done = 0; return FALSE; }
+    memcpy(to, from, n);
+    if (done) *done = n;
+    return TRUE;
+}
+
+/* ---- the Windows GUI, continued: messages, styles and input ---------------- */
+typedef VOID(CALLBACK *TIMERPROC)(HWND, UINT, UINT_PTR, DWORD);
+typedef struct tagMINMAXINFO { POINT ptReserved, ptMaxSize, ptMaxPosition, ptMinTrackSize, ptMaxTrackSize; } MINMAXINFO;
+typedef struct tagMOUSEINPUT { LONG dx, dy; DWORD mouseData, dwFlags, time; ULONG_PTR dwExtraInfo; } MOUSEINPUT;
+typedef struct tagKEYBDINPUT { WORD wVk, wScan; DWORD dwFlags, time; ULONG_PTR dwExtraInfo; } KEYBDINPUT;
+typedef struct tagINPUT { DWORD type; union { MOUSEINPUT mi; KEYBDINPUT ki; }; } INPUT;
+#define INPUT_MOUSE 0u
+#define INPUT_KEYBOARD 1u
+#define MOUSEEVENTF_LEFTDOWN 0x0002u
+#define MOUSEEVENTF_LEFTUP 0x0004u
+#define WM_DESTROY 0x0002
+#define WM_MOVE 0x0003
+#define WM_SIZE 0x0005
+#define WM_SETFOCUS 0x0007
+#define WM_KILLFOCUS 0x0008
+#define WM_PAINT 0x000F
+#define WM_QUIT 0x0012
+#define WM_ERASEBKGND 0x0014
+#define WM_GETMINMAXINFO 0x0024
+#define WM_NCLBUTTONDOWN 0x00A1
+#define WM_NCLBUTTONUP 0x00A2
+#define WM_KEYDOWN 0x0100
+#define WM_KEYUP 0x0101
+#define WM_CHAR 0x0102
+#define WM_SYSKEYDOWN 0x0104
+#define WM_SYSKEYUP 0x0105
+#define WM_TIMER 0x0113
+#define WM_ENTERMENULOOP 0x0211
+#define WM_EXITMENULOOP 0x0212
+#define WM_MOUSEMOVE 0x0200
+#define WM_LBUTTONDOWN 0x0201
+#define WM_LBUTTONUP 0x0202
+#define WM_RBUTTONDOWN 0x0204
+#define WM_RBUTTONUP 0x0205
+#define WM_MBUTTONDOWN 0x0207
+#define WM_MBUTTONUP 0x0208
+#define WM_MOUSEWHEEL 0x020A
+#define WM_XBUTTONDOWN 0x020B
+#define WM_XBUTTONUP 0x020C
+#define WM_SIZING 0x0214
+#define WM_CAPTURECHANGED 0x0215
+#define WM_DEVICECHANGE 0x0219
+#define WM_ENTERSIZEMOVE 0x0231
+#define WM_EXITSIZEMOVE 0x0232
+#define WM_APP 0x8000
+#define WHEEL_DELTA 120
+#define MK_LBUTTON 0x0001
+#define HTCAPTION 2
+#define PM_NOREMOVE 0x0000u
+#define PM_REMOVE 0x0001u
+#define CS_OWNDC 0x0020u
+#define CW_USEDEFAULT ((int)0x80000000)
+#define GWL_STYLE (-16)
+#define GWL_EXSTYLE (-20)
+#define HWND_TOP ((HWND)0)
+#define IDC_ARROW ((LPCSTR)(uintptr_t)32512)
+#define WS_POPUP 0x80000000u
+#define WS_VISIBLE 0x10000000u
+#define WS_OVERLAPPEDWINDOW 0x00CF0000u
+#define WS_EX_NOACTIVATE 0x08000000u
+#define SW_HIDE 0
+#define SW_SHOWNORMAL 1
+#define SW_SHOWMINIMIZED 2
+#define SW_SHOWMAXIMIZED 3
+#define SW_SHOWNOACTIVATE 4
+#define SW_SHOW 5
+#define SW_MINIMIZE 6
+#define SW_SHOWMINNOACTIVE 7
+#define SW_SHOWNA 8
+#define SW_RESTORE 9
+#define SWP_NOSIZE 0x0001u
+#define SWP_NOMOVE 0x0002u
+#define SWP_NOZORDER 0x0004u
+#define SWP_FRAMECHANGED 0x0020u
+#define SWP_NOOWNERZORDER 0x0200u
+#define BI_RGB 0L
+#define DIB_RGB_COLORS 0u
+#define SRCCOPY 0x00CC0020u
+#define BLACKNESS 0x00000042u
+#define VK_CAPITAL 0x14
+#define VK_NUMPAD0 0x60
+#define VK_NUMPAD1 0x61
+#define VK_NUMPAD2 0x62
+#define VK_NUMPAD3 0x63
+#define VK_NUMPAD4 0x64
+#define VK_NUMPAD5 0x65
+#define VK_NUMPAD6 0x66
+#define VK_NUMPAD7 0x67
+#define VK_NUMPAD8 0x68
+#define VK_NUMPAD9 0x69
+#define VK_MULTIPLY 0x6A
+#define VK_ADD 0x6B
+#define VK_SUBTRACT 0x6D
+#define VK_DECIMAL 0x6E
+#define VK_DIVIDE 0x6F
+#define VK_F24 0x87
+#define VK_LMENU 0xA4
+#define VK_RMENU 0xA5
+#define VK_OEM_1 0xBA
+#define VK_OEM_COMMA 0xBC
+#define VK_OEM_PERIOD 0xBE
+#define VK_OEM_2 0xBF
+#define VK_OEM_3 0xC0
+#define VK_OEM_4 0xDB
+#define VK_OEM_5 0xDC
+#define VK_OEM_6 0xDD
+#define VK_OEM_7 0xDE
+
 /* ---- structured exception handling ---------------------------------------- */
 #define EXCEPTION_ACCESS_VIOLATION 0xC0000005u
 #define EXCEPTION_ILLEGAL_INSTRUCTION 0xC000001Du
@@ -558,6 +1037,8 @@ typedef struct _CONTEXT {
     DWORD ContextFlags;
     DWORD Dr0, Dr1, Dr2, Dr3, Dr6, Dr7;
     DWORD Edi, Esi, Ebx, Edx, Ecx, Eax, Ebp, Eip, SegCs, EFlags, Esp, SegSs;
+    /* The x64 names the fault reporter's non-x86 branch reads: same values. */
+    DWORD64 Rip, Rsp, Rbp;
 } CONTEXT, *PCONTEXT, *LPCONTEXT;
 typedef struct _EXCEPTION_POINTERS {
     PEXCEPTION_RECORD ExceptionRecord;
@@ -597,7 +1078,11 @@ static inline BOOL SetThreadContext(HANDLE, const CONTEXT *) { return FALSE; }
 #ifdef __cplusplus
 }
 
-/* __try { body } __except (filter) { handler }, on sigsetjmp/siglongjmp. The
+/* SM64DS_SEH_TRY { body } SM64DS_SEH_EXCEPT (filter) { handler }: MSVC's
+   __try/__except on sigsetjmp/siglongjmp, spelled through port/hal/port_seh.h
+   (PORT_SEH_TRY / PORT_SEH_EXCEPT) rather than as `__try` itself, because
+   libstdc++ uses `__try` / `__catch` internally and a macro of that name would
+   break its headers, or, included later, be silently redefined. The
    if-with-initializer keeps break and continue inside the body meaning the
    enclosing loop, as they do under MSVC. A fault inside the body (SIGSEGV,
    SIGBUS, SIGFPE, SIGILL) or a RaiseException lands in the filter with
@@ -615,8 +1100,8 @@ static inline bool sm64ds_seh_decide(sm64ds_seh_scope *s, int verdict) {
     s->live = false;
     return sm64ds_seh_filter(&s->f, verdict) != 0;
 }
-#define __try if (sm64ds_seh_scope sm64ds_seh_s_; sigsetjmp(sm64ds_seh_s_.f.jb, 1) == 0)
-#define __except(...) else if (sm64ds_seh_decide(&sm64ds_seh_s_, (int)(__VA_ARGS__)))
+#define SM64DS_SEH_TRY if (sm64ds_seh_scope sm64ds_seh_s_; sigsetjmp(sm64ds_seh_s_.f.jb, 1) == 0)
+#define SM64DS_SEH_EXCEPT(...) else if (sm64ds_seh_decide(&sm64ds_seh_s_, (int)(__VA_ARGS__)))
 #define GetExceptionCode() (sm64ds_seh_s_.f.rec.ExceptionCode)
 #define GetExceptionInformation() (&sm64ds_seh_s_.f.ptrs)
 #endif

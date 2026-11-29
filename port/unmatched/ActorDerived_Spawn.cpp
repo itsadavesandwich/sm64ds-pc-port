@@ -64,11 +64,13 @@ void *_ZN7dBase_c5SpawnEjP7fBase_cii(unsigned id, void *parent,
  * through two functions that name neither. Same body as the Itanium spelling
  * above, so the linker's identical-COMDAT folding may well give both one
  * address. */
+#if !defined(SM64DS_HOST_POSIX)   /* Itanium ABI: the flat body above IS this symbol */
 fBase_c *dBase_c::Spawn(u32 actorID, fBase_c *parent, int param1, int flags)
 {
     return (fBase_c *)(void *)(size_t)_ZN7fBase_c11createChildEjPS_ji(actorID, parent,
                                                     (unsigned)param1, flags);
 }
+#endif
 
 /* catchup1 round 3 (FACE4 rows): main defines these as C++ statics or
    namespace-scope functions, which facegen does not face. Both sides are

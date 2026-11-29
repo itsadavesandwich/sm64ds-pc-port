@@ -78,6 +78,24 @@ static inline __m128i _mm_castps_si128(__m128 a) { __m128i r; memcpy(&r, &a, 16)
     sm64ds_m128((a).f[(imm) & 3], (a).f[((imm) >> 2) & 3],                    \
                 (b).f[((imm) >> 4) & 3], (b).f[((imm) >> 6) & 3])
 #define _MM_SHUFFLE(z, y, x, w) (((z) << 6) | ((y) << 4) | ((x) << 2) | (w))
+static inline __m128i _mm_loadu_si128(const __m128i *p) { __m128i r; memcpy(&r, p, 16); return r; }
+static inline void _mm_storeu_si128(__m128i *p, __m128i a) { memcpy(p, &a, 16); }
+static inline __m128i _mm_or_si128(__m128i a, __m128i b) { for (int k = 0; k < 4; ++k) a.i[k] |= b.i[k]; return a; }
+static inline __m128i _mm_and_si128(__m128i a, __m128i b) { for (int k = 0; k < 4; ++k) a.i[k] &= b.i[k]; return a; }
+/* Logical shift right of each 32-bit lane; a count past 31 clears it, as SSE2. */
+static inline __m128i _mm_andnot_si128(__m128i a, __m128i b) { for (int k = 0; k < 4; ++k) a.i[k] = ~a.i[k] & b.i[k]; return a; }
+static inline __m128i _mm_cmpeq_epi32(__m128i a, __m128i b) { for (int k = 0; k < 4; ++k) a.i[k] = a.i[k] == b.i[k] ? -1 : 0; return a; }
+static inline __m128i _mm_setzero_si128(void) { __m128i r; memset(&r, 0, 16); return r; }
+static inline int _mm_movemask_epi8(__m128i a) {
+    unsigned char b[16]; int m = 0;
+    memcpy(b, &a, 16);
+    for (int k = 0; k < 16; ++k) m |= (b[k] >> 7) << k;
+    return m;
+}
+static inline __m128i _mm_srli_epi32(__m128i a, int n) {
+    for (int k = 0; k < 4; ++k) a.i[k] = n > 31 ? 0 : (int32_t)((uint32_t)a.i[k] >> n);
+    return a;
+}
 static inline void _mm_pause(void) { __asm__ __volatile__("yield"); }
 
 #endif
