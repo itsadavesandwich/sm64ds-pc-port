@@ -129,7 +129,13 @@ DSSTATE_END
    module:overlay(43). The destructor's G0 is a different object -- the game
    heap at 0x020a0eac -- and is deliberately left on the cxx_aliases binding. */
 extern "C" {
+#if defined(SM64DS_HOST_POSIX)
+extern
+#endif
 int port_ov043_ukishima_file0[];   /* -> data_ov043_021125e8, the Model file */
+#if defined(SM64DS_HOST_POSIX)
+extern
+#endif
 int port_ov043_ukishima_file1[];   /* -> data_ov043_021125e0, the collision file */
 }
 #pragma comment(linker, "/alternatename:_port_ov043_ukishima_file0=_data_ov043_021125e8")

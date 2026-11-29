@@ -206,7 +206,13 @@ static_assert(sizeof(PMF) == 8,
    take the PATH_LIFT remedy: a per-source -D to a private name this seat owns,
    bound onto the mounted object here. */
 extern "C" {
+#if defined(SM64DS_HOST_POSIX)
+extern
+#endif
 unsigned char port_ov010_trap_modelfile[];  /* -> data_ov010_02112d08 */
+#if defined(SM64DS_HOST_POSIX)
+extern
+#endif
 unsigned char port_ov010_trap_clsnfile[];   /* -> data_ov010_02112d00 */
 }
 #pragma comment(linker, "/alternatename:_port_ov010_trap_modelfile=_data_ov010_02112d08")

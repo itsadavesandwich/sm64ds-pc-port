@@ -1,7 +1,7 @@
 diff --git a/src/unnamed/arm9/0206/func_02064fe8.c b/src/unnamed/arm9/0206/func_02064fe8.c
 --- a/src/unnamed/arm9/0206/func_02064fe8.c
 +++ b/src/unnamed/arm9/0206/func_02064fe8.c
-@@ -10,7 +10,11 @@
+@@ -10,9 +10,13 @@
      unsigned char one = 1;
      unsigned short s = b;
      MI_CpuCopy8(&one, dst, 1);
@@ -13,3 +13,6 @@ diff --git a/src/unnamed/arm9/0206/func_02064fe8.c b/src/unnamed/arm9/0206/func_
      MI_CpuCopy8(&s, p, 2);
      q = p + 2;
      MI_CpuCopy8(&c, q, 1);
+-    return q + 1 - dst;
++    return q + 1 - (char *)dst;   /* host: C has no void * arithmetic; same byte count */
+ }

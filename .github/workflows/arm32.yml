@@ -69,12 +69,20 @@ jobs:
           cmake -S port -B build/arm32 -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_TOOLCHAIN_FILE="$PWD/port/posix/arm32-linux.toolchain.cmake"
 
+      # The POSIX host defines _MSC_VER to take the port's host arms. Any
+      # _MSC_VER block whose arms give a class a different vtable on this host's
+      # Itanium ABI must be ruled on first (port/posix/msvc_guard_allow.txt).
+      - name: No unruled vtable splits behind _MSC_VER
+        run: |
+          python port/posix/tools/msvc_guard_audit.py --allow port/posix/msvc_guard_allow.txt \
+            build/arm32/decomp-overlay decomp/include decomp/src port/hal port/ntr port/unmatched port/tests
+
       - name: Build the gate smokes
-        run: cmake --build build/arm32 --target smoke smoke_heap smoke_fiber
+        run: cmake --build build/arm32 --target smoke smoke_heap smoke_fiber smoke_seh
 
       - name: They are static 32-bit ARM
         run: |
-          for t in smoke smoke_heap smoke_fiber; do
+          for t in smoke smoke_heap smoke_fiber smoke_seh; do
             file build/arm32/$t | tee /dev/stderr | grep -q "ELF 32-bit LSB executable, ARM.*statically linked"
           done
 
@@ -85,7 +93,7 @@ jobs:
             echo '## Gate smokes (armv7-a under qemu-arm)'
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-          for t in smoke smoke_heap smoke_fiber; do
+          for t in smoke smoke_heap smoke_fiber smoke_seh; do
             timeout 300 qemu-arm-static build/arm32/$t 2>&1 | grep -v '^\[det4\]' | tee -a "$GITHUB_STEP_SUMMARY"
           done
           echo '```' >> "$GITHUB_STEP_SUMMARY"
@@ -96,7 +104,7 @@ jobs:
           import re, sys
           text = open("port/CMakeLists.txt", encoding="utf-8-sig", errors="replace").read()
           bad = []
-          for target in ("smoke", "smoke_heap", "smoke_fiber"):
+          for target in ("smoke", "smoke_heap", "smoke_fiber", "smoke_seh"):
               m = re.search(r"add_executable\(" + target + r"\b(.*?)\)", text, re.S)
               if not m:
                   bad.append(target + ": no add_executable found")
@@ -104,15 +112,15 @@ jobs:
                   bad.append(target + ": source list carries ROMDATA_C")
           if bad:
               print("\n".join(bad)); sys.exit(1)
-          print("three targets, none of them reads the cartridge")
+          print("four targets, none of them reads the cartridge")
           PY
 
       - name: Stage the artifact
         run: |
           mkdir -p out
-          for t in smoke smoke_heap smoke_fiber; do cp build/arm32/$t out/; done
+          for t in smoke smoke_heap smoke_fiber smoke_seh; do cp build/arm32/$t out/; done
           cp port/posix/README-smokes.md out/README.md
-          (cd out && sha256sum smoke smoke_heap smoke_fiber > SHA256SUMS)
+          (cd out && sha256sum smoke smoke_heap smoke_fiber smoke_seh > SHA256SUMS)
 
       - uses: actions/upload-artifact@v4
         with:

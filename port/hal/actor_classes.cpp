@@ -1195,7 +1195,13 @@ extern "C" void hal_fill_cylinder_withpos_vtable(void)
 // is a 12-byte interworking veneer onto the parent's GetOwnerID, so the port
 // installs the parent's shim there rather than inventing an override.
 extern "C" {
+#if defined(SM64DS_HOST_POSIX)
+extern
+#endif
 void *_ZTV7dCcAc_c[];
+#if defined(SM64DS_HOST_POSIX)
+extern
+#endif
 void *_ZTV10dCcAcPos_c[];
 void *_ZN7dCcAc_cD1Ev(void *self);
 void *_ZN7dCcAc_cD0Ev(void *self);

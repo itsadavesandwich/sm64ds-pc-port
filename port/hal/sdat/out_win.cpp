@@ -313,7 +313,9 @@ void render_mix(int frames)
 
 /* THE RING-HEALTH LINE, once, at exit. Registered from sd_out_open so it only
    exists on runs that actually opened a device, and guarded so a close
-   followed by the atexit cannot print it twice. */
+   followed by the atexit cannot print it twice. Its counters belong to the
+   waveOut ring, so it exists where that ring does. */
+#if defined(_WIN32)
 void out_report(void)
 {
     if (g_reported) return;
@@ -324,6 +326,7 @@ void out_report(void)
             1000.0 * NBUF * g_outFrames / (g_devRate ? g_devRate : 1));
     fflush(stderr);
 }
+#endif
 
 }  // namespace
 

@@ -117,6 +117,12 @@ daObjYajirusi_c::~daObjYajirusi_c() {}
    bytes on the stack. A native object of one of these classes (main's classInit builds it with the
    compiler's own vtable) reaches this slot, so Destructor1 forwards to the destructor and pops the
    flag. Nothing else calls Destructor1 by name. */
+#if defined(SM64DS_HOST_POSIX)
+/* AAPCS: a callee never pops its caller's arguments, so the flag needs no
+   handling and Destructor1 is the destructor. */
+#define PS3_D16(Class) \
+    void Class::Destructor1() { this->Class::~Class(); }
+#else
 #define PS3_D16(Class) \
     static void __fastcall ps3_d16_body_##Class(Class *s, void *) \
     { s->Class::~Class(); } \
@@ -124,6 +130,7 @@ daObjYajirusi_c::~daObjYajirusi_c() {}
     { __asm { xor edx, edx } \
       __asm { call ps3_d16_body_##Class } \
       __asm { ret 4 } }
+#endif
 PS3_D16(daObjFallBlock_c)
 PS3_D16(daObjFl_Fall_Block_c)
 PS3_D16(daObjKaitendai_c)

@@ -4141,6 +4141,9 @@ extern "C" void *port_stage_object(void);
    place (the ovdata contract: callers patch code pointers at runtime); the
    rest trap by name rather than jumping into the overlay image. */
 extern "C" {
+#if defined(SM64DS_HOST_POSIX)
+extern
+#endif
 unsigned char _ZTV7daPly_c[];
 int _ZN7daPly_c13InitResourcesEv(void *self);
 int _ZN8dActor_c19BeforeInitResourcesEv(void *self);

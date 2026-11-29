@@ -778,6 +778,13 @@ extern "C" int __cdecl port_hal_wipe_s10(void *s, int frames, int)
     w->speed = hal_fade_speed((unsigned)frames, 0);
     return w->HalFaderWipe::IsAtEnd();
 }
+#if defined(SM64DS_HOST_POSIX)
+/* AAPCS: receiver in r0, then the arguments, exactly the body's frame. */
+__attribute__((naked)) int HalFaderWipe::SetBackwardTime(int, int)
+{
+    __asm__ volatile("b port_hal_wipe_s0c");
+}
+#else
 __declspec(naked) int HalFaderWipe::SetBackwardTime(int, int)
 {
     __asm {
@@ -799,6 +806,14 @@ __declspec(naked) int HalFaderWipe::SetBackwardTime(int, int)
         jmp  port_hal_wipe_s0c
     }
 }
+#endif
+#if defined(SM64DS_HOST_POSIX)
+/* AAPCS: receiver in r0, then the arguments, exactly the body's frame. */
+__attribute__((naked)) int HalFaderWipe::SetForwardTime(int, int)
+{
+    __asm__ volatile("b port_hal_wipe_s10");
+}
+#else
 __declspec(naked) int HalFaderWipe::SetForwardTime(int, int)
 {
     __asm {
@@ -819,6 +834,7 @@ __declspec(naked) int HalFaderWipe::SetForwardTime(int, int)
         jmp  port_hal_wipe_s10
     }
 }
+#endif
 
 namespace {
 struct HalColorFaderInit {

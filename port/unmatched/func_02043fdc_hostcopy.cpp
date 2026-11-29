@@ -40,6 +40,7 @@ void port_list_canary(int *node, int index);
 }
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "hal/port_seh.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -784,14 +785,14 @@ static int port_dispatch_guarded(PortListFn fn, void *actor)
        inside THIS fn(actor) can set them. */
     port_q_decline_target = 0;
     port_q_interaction_receiver = 0;
-    __try {
+    PORT_SEH_TRY {
         /* test-only: raise the real per-actor decline AV so this actor is frozen
            through the exact path a genuine fault would take. No-op unless
            SM64DS_TEST_QUARANTINE is set (see port_test_quarantine_should_fire). */
         if (port_test_quarantine_should_fire(actor))
             RaiseException(EXCEPTION_ACCESS_VIOLATION, 0, 0, 0);
         fn(actor);
-    } __except (port_q_filter(GetExceptionInformation(), &code, &off)) {
+    } PORT_SEH_EXCEPT (port_q_filter(GetExceptionInformation(), &code, &off)) {
         /* only reached when the filter chose to swallow (not FAULTS_FATAL).
            Attribution order: a NAMED decline names the actor that declined; else
            the interaction receiver a dispatch veneer latched (a genuine AV inside

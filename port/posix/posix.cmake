@@ -33,6 +33,16 @@ add_compile_options(
     # __declspec / __pragma / #pragma section in port/hal; the ELF meaning of each
     # is settled per seam (see the doc). Kept so headers parse.
     -fms-extensions
+    # TAKE THE PORT'S HOST ARMS. In the decomp, its patch layer and port/,
+    # `_MSC_VER` almost always means "the PC port, not the DS" (about 600
+    # guards in what walk_window compiles, nearly all commented "host: ..."), so
+    # this host claims it and inherits every tested host arm. clang on an ARM
+    # Linux target never defines it itself, and the C++ ABI stays Itanium
+    # (mangling, tail padding, vtables): the guards that encode MSVC's OBJECT
+    # MODEL rather than "host" are split with `!defined(SM64DS_HOST_POSIX)` in
+    # the patch layer, and port/posix/tools/msvc_guard_audit.py fails CI on any
+    # new one. _M_IX86 / _WIN32 stay undefined, so x86-only code stays out.
+    -D_MSC_VER=1944
     # Quiet the guest idioms the MSVC build silences with /wd4311 /wd4312
     # /wd4068, so a NEW warning stays visible.
     -Wno-int-to-pointer-cast
@@ -42,6 +52,10 @@ add_compile_options(
     -Wno-ignored-pragmas
 )
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+# The MSVC C runtime's own names (_stricmp, _snprintf, _putenv, ...), which every
+# port file sees on Windows without including anything: port/posix/msvc_crt.h.
+add_compile_options("SHELL:-include \"${CMAKE_CURRENT_LIST_DIR}/msvc_crt.h\"")
 
 if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86|i.86|AMD64|x86_64)$")
     # Stand-ins for the x86/MSVC intrinsic headers (scalar SSE, __rdtsc), ahead
@@ -81,6 +95,12 @@ function(port_posix_translate_msvc_source_options)
             if(_s MATCHES "^\\$<")
                 continue()
             endif()
+            foreach(_mc IN LISTS PORT_POSIX_MS_COMPAT_TU)
+                string(REGEX REPLACE "[.](c|cpp)$" "" _mc_stem "${_mc}")
+                if(_s MATCHES "/${_mc_stem}[.](c|cpp)$")
+                    set_property(SOURCE "${_s}" APPEND PROPERTY COMPILE_OPTIONS -fms-compatibility)
+                endif()
+            endforeach()
             get_source_file_property(_opts "${_s}" COMPILE_OPTIONS)
             if(NOT _opts)
                 continue()
@@ -117,3 +137,28 @@ function(port_posix_translate_msvc_source_options)
 endfunction()
 cmake_language(DEFER DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
                CALL port_posix_translate_msvc_source_options)
+
+# ---- DECOMP TUs THAT CLANG REJECTS AS WRITTEN -------------------------------
+# Recovered code redeclares ROM globals inside functions with differing types,
+# and mixes C and C++ linkage on one variable; mwccarm and MSVC accept both.
+# On this host these TUs go through the whole-TU hostgen copy (build dir only),
+# and port/posix/tools/redecl.py gives each block-scope extern its own name
+# bound to the same symbol (__asm__ label) and aligns the linkage. The object
+# code is the same; nothing in decomp/ or the patch layer changes.
+set(PORT_POSIX_REDECL_TU
+    src/game/actors/d_a_gmch.cpp
+    src/game/actors/d_a_mip.cpp
+    src/game/actors/d_a_mky.cpp
+    src/game/actors/d_a_demo.cpp
+    src/game/player/d_a_ply_methods.cpp
+    src/game/stages/d_s_entry_entry.cpp
+    src/minigames/d_s_mg_panel.cpp
+    src/minigames/d_s_mg_luigi.cpp)
+# Of those, the ones that are not already whole-TU hostgen copies upstream.
+set(PORT_POSIX_EXTRA_HOSTGEN_TU src/minigames/d_s_mg_luigi.cpp)
+# `goto` past a declaration with an initializer: MSVC allows it, clang only in
+# MS-compatibility mode (which these TUs, unlike most, can take: they include no
+# system header that the mode breaks).
+set(PORT_POSIX_MS_COMPAT_TU
+    src/game/actors/d_a_bombking.cpp
+    src/game/player/d_a_ply_methods.cpp)
